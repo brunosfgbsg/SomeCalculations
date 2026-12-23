@@ -196,16 +196,16 @@ export function byWeekday(rows) {
 }
 
 export function records(rows) {
-  let best = null;
+  // Em caso de empate fica o dia mais recente.
+  const bestOf = (field) => rows.reduce((top, r) => (r[field] && (!top || r[field] >= top[field]) ? r : top), null);
   let longest = 0;
   let run = 0;
   let current = 0;
   for (const r of rows) {
-    if (r.total && (!best || r.total >= best.total)) best = r;
     run = r.times ? run + 1 : 0;
     longest = Math.max(longest, run);
     // Hoje ainda pode vir a ter registo, por isso não quebra a sequência.
     if (r.times || r !== rows[rows.length - 1]) current = run;
   }
-  return { best, longest, current };
+  return { best: bestOf('total'), bestMyp: bestOf('myp'), bestEu: bestOf('eu'), longest, current };
 }

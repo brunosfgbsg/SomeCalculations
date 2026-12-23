@@ -277,13 +277,17 @@ function calendarPanel(rows, today) {
 /* ---------- Recordes ---------- */
 
 function recordsPanel(rows) {
-  const { best, longest, current } = records(rows);
+  const { best, bestMyp, bestEu, longest, current } = records(rows);
   const short = date({ day: 'numeric', month: 'short' });
-  const item = (value, name, detail) => h('div', {}, h('dd', { textContent: value }), h('dt', {}, name, h('small', { textContent: detail })));
+  const when = (row) => (row ? short.format(fromKey(row.key)).replace('.', '') : 'ainda nenhum');
+  const item = (value, name, detail, className = '') => h('div', { className }, h('dd', { textContent: value }), h('dt', {}, name, h('small', { textContent: detail })));
   return panel('Recordes', h('dl', { className: 'trio' },
-    item(best.total, 'Melhor dia', short.format(fromKey(best.key)).replace('.', '')),
+    item(best.total, 'Melhor dia', when(best)),
     item(current, 'Seguidos', current === 1 ? 'dia, agora' : 'dias, agora'),
-    item(longest, 'Máximo', longest === 1 ? 'dia seguido' : 'dias seguidos')));
+    item(longest, 'Máximo', longest === 1 ? 'dia seguido' : 'dias seguidos')),
+  h('dl', { className: 'trio solo' },
+    item(bestMyp?.myp ?? 0, 'Recorde MyP', when(bestMyp), 'k-myp'),
+    item(bestEu?.eu ?? 0, 'Recorde Eu', when(bestEu), 'k-eu')));
 }
 
 export function renderDashboard(host, rows, today) {

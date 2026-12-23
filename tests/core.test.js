@@ -127,6 +127,8 @@ test('previsão, semana e recordes', () => {
   assert.deepEqual(byWeekday(buildRows(s, '2026-12-23')), [null, 2, 1, null, null, null, null]);
   const r = records(buildRows(s, '2026-12-24'));
   assert.deepEqual([r.best.key, r.longest, r.current], ['2026-12-22', 2, 2]);
+  assert.deepEqual([r.bestMyp.key, r.bestEu.key], ['2026-12-22', '2026-12-23']);
+  assert.equal(records(buildRows(emptyState(), '2026-12-24')).bestEu, null);
   assert.equal(records(buildRows(s, '2026-12-25')).current, 0);
 });
 
