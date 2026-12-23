@@ -17,15 +17,18 @@ export const addDays = (key, n) => {
   return toKey(d);
 };
 
-export const emptyState = () => ({ schema: 1, start: { value: DEFAULT_START, t: 0 }, days: {} });
+export const SCHEMA = 2;
+export const emptyState = () => ({ schema: SCHEMA, start: { value: DEFAULT_START, t: 0 }, days: {} });
 
 const count = (v) => (Number.isInteger(v) && v >= 0 && v <= MAX_COUNT ? v : 0);
 const stamp = (v) => (Number.isFinite(v) && v >= 0 ? v : 0);
 
 // Aceita qualquer JSON e devolve um estado válido, ou lança erro se não for nosso.
+// No formato 1 (v0.0.1) cada dia tinha uma só hora, que passa a valer para MyP e Eu.
 export function parseState(raw) {
-  if (!raw || typeof raw !== 'object' || raw.schema !== 1 || typeof raw.days !== 'object' || !raw.days) {
-    throw new Error('Formato de dados desconhecido');
+  if (raw?.schema > SCHEMA) throw new Error('Os dados são de uma versão mais recente. Atualiza a app.');
+  if (![1, SCHEMA].includes(raw?.schema) || typeof raw.days !== 'object' || !raw.days) {
+    throw new Error('O ficheiro de dados não está legível. Não lhe mexi.');
   }
   const state = emptyState();
   if (raw.start && isDateKey(String(raw.start.value))) {
@@ -33,8 +36,27 @@ export function parseState(raw) {
   }
   for (const [key, day] of Object.entries(raw.days)) {
     if (isDateKey(key) && day && typeof day === 'object') {
-      state.days[key] = { myp: count(day.myp), eu: count(day.eu), t: stamp(day.t) };
+      state.days[key] = {
+        myp: count(day.myp),
+        eu: count(day.eu),
+        tMyp: stamp(day.tMyp ?? day.t),
+        tEu: stamp(day.tEu ?? day.t),
+      };
     }
+  }
+  return state;
+}
+
+// Lê os dados do telemóvel. Se vierem do formato 1, compara com a última sincronização para saber
+// qual dos dois números mudou, e assim não dar ao outro uma hora que não é a dele.
+export function upgradeLocal(raw, syncedRaw) {
+  const state = parseState(raw);
+  if (raw.schema !== 1) return state;
+  const base = syncedRaw ? parseState(syncedRaw) : emptyState();
+  for (const [key, day] of Object.entries(state.days)) {
+    const before = getDay(base, key);
+    if (day.myp === before.myp) day.tMyp = before.tMyp;
+    if (day.eu === before.eu) day.tEu = before.tEu;
   }
   return state;
 }
@@ -43,33 +65,39 @@ export function parseState(raw) {
 export function serialize(state) {
   const days = {};
   for (const key of Object.keys(state.days).sort()) {
-    const { myp, eu, t } = state.days[key];
-    days[key] = { myp, eu, t };
+    const { myp, eu, tMyp, tEu } = state.days[key];
+    days[key] = { myp, eu, tMyp, tEu };
   }
-  return JSON.stringify({ schema: 1, start: { value: state.start.value, t: state.start.t }, days }, null, 1);
+  return JSON.stringify({ schema: SCHEMA, start: { value: state.start.value, t: state.start.t }, days }, null, 1);
 }
 
-// Em cada dia ganha a alteração mais recente. O desempate é fixo para que dois aparelhos cheguem ao mesmo resultado.
-const newer = (a, b, rank) => (a.t !== b.t ? (a.t > b.t ? a : b) : rank(a) >= rank(b) ? a : b);
+// Ganha a alteração mais recente. O desempate é fixo para que dois aparelhos cheguem ao mesmo resultado.
+const newer = (a, b) => (a.t !== b.t ? (a.t > b.t ? a : b) : a.value >= b.value ? a : b);
 
+// MyP e Eu são independentes: mexer num nunca apaga o outro.
 export function merge(a, b) {
   const out = emptyState();
-  out.start = newer(a.start, b.start, (s) => s.value);
+  out.start = newer(a.start, b.start);
   for (const key of new Set([...Object.keys(a.days), ...Object.keys(b.days)])) {
-    const x = a.days[key];
-    const y = b.days[key];
-    out.days[key] = x && y ? newer(x, y, (d) => d.myp * 100 + d.eu) : (x ?? y);
+    const x = getDay(a, key);
+    const y = getDay(b, key);
+    const myp = newer({ value: x.myp, t: x.tMyp }, { value: y.myp, t: y.tMyp });
+    const eu = newer({ value: x.eu, t: x.tEu }, { value: y.eu, t: y.tEu });
+    out.days[key] = { myp: myp.value, eu: eu.value, tMyp: myp.t, tEu: eu.t };
   }
   return out;
 }
 
-export const getDay = (state, key) => state.days[key] ?? { myp: 0, eu: 0, t: 0 };
+export const getDay = (state, key) => state.days[key] ?? { myp: 0, eu: 0, tMyp: 0, tEu: 0 };
+
+const STAMP = { myp: 'tMyp', eu: 'tEu' };
 
 export function changeDay(state, key, field, delta, now = Date.now()) {
   const day = getDay(state, key);
   const value = Math.min(MAX_COUNT, Math.max(0, day[field] + delta));
   if (value === day[field]) return state;
-  return { ...state, days: { ...state.days, [key]: { ...day, [field]: value, t: Math.max(now, day.t + 1) } } };
+  const t = STAMP[field];
+  return { ...state, days: { ...state.days, [key]: { ...day, [field]: value, [t]: Math.max(now, day[t] + 1) } } };
 }
 
 export const setStart = (state, value, now = Date.now()) =>

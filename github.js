@@ -1,5 +1,5 @@
 // Leitura e escrita do ficheiro de dados num repositório privado do GitHub.
-import { merge, parseState, serialize } from './core.js';
+import { SCHEMA, merge, parseState, serialize } from './core.js';
 
 const API = 'https://api.github.com';
 const FILE = 'dados.json';
@@ -52,10 +52,18 @@ async function read(cfg) {
   }
   if (!res.ok) throw new SyncError(`O GitHub respondeu com o erro ${res.status}.`);
   const file = await res.json();
+  let raw = null;
   try {
-    return { sha: file.sha, state: parseState(JSON.parse(atob(file.content.replace(/\s/g, '')))) };
+    raw = JSON.parse(atob(file.content.replace(/\s/g, '')));
   } catch {
-    throw new SyncError('O ficheiro no GitHub não está legível. Não lhe mexi.');
+    // Fica null e o parseState recusa-o.
+  }
+  try {
+    const state = parseState(raw);
+    // Um ficheiro num formato antigo é sempre regravado no atual.
+    return { sha: file.sha, state, old: raw.schema !== SCHEMA };
+  } catch (error) {
+    throw new SyncError(error.message);
   }
 }
 
@@ -67,7 +75,7 @@ export async function syncOnce(cfg, getLocal, setLocal) {
     const merged = remote ? merge(local, remote.state) : local;
     const text = serialize(merged);
     if (text !== serialize(local)) setLocal(merged);
-    if (remote && text === serialize(remote.state)) return text;
+    if (remote && !remote.old && text === serialize(remote.state)) return text;
 
     const res = await call(cfg, `/contents/${FILE}`, {
       method: 'PUT',

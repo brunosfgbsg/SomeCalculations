@@ -1,6 +1,6 @@
 import {
   addDays, buildRows, changeDay, emptyState, firstDay, fromKey, getDay, isDateKey,
-  parseState, serialize, setStart, summarize, toKey,
+  serialize, setStart, summarize, toKey, upgradeLocal,
 } from './core.js';
 import { SyncError, checkRepo, syncOnce } from './github.js';
 import { VERSION } from './version.js';
@@ -15,7 +15,7 @@ function loadState() {
   const text = localStorage.getItem(KEYS.data);
   if (!text) return emptyState();
   try {
-    return parseState(JSON.parse(text));
+    return upgradeLocal(JSON.parse(text), JSON.parse(localStorage.getItem(KEYS.synced) ?? 'null'));
   } catch {
     // Guarda o que lá estava antes de começar de novo.
     localStorage.setItem(`${KEYS.data}.ilegivel`, text);
@@ -27,7 +27,7 @@ let state = loadState();
 let today = toKey(new Date());
 let selected = today;
 let config = JSON.parse(localStorage.getItem(KEYS.config) ?? 'null');
-let sync = { busy: false, again: false, error: null };
+let sync = { busy: false, again: false, error: null, at: 0 };
 
 const isSynced = () => localStorage.getItem(KEYS.synced) === serialize(state);
 
@@ -135,14 +135,13 @@ function renderSync() {
   if (config) {
     if (sync.error?.offline || !navigator.onLine) label = 'Sem rede, guardado aqui';
     else if (sync.error) label = 'Sincronização com erro';
-    else if (sync.busy || !isSynced()) label = 'A sincronizar…';
+    else if (!isSynced()) label = 'A sincronizar…';
     else label = 'Sincronizado';
   }
   $('status').textContent = label;
   $('sync-off').hidden = Boolean(config);
   $('sync-on').hidden = !config;
   $('sync-repo').textContent = config?.repo ?? '';
-  $('sync-now').disabled = sync.busy;
   if (config) {
     $('sync-note').textContent = sync.error?.offline || !navigator.onLine
       ? 'Sem rede. A app sincroniza assim que voltar a haver ligação.'
@@ -199,13 +198,14 @@ async function runSync() {
     return;
   }
   const current = config;
-  sync = { busy: true, again: false, error: null };
+  sync = { busy: true, again: false, error: sync.error, at: Date.now() };
   renderSync();
   try {
     const text = await syncOnce(current, () => state, (next) => {
       // Se entretanto desligou, não mexe nos dados locais.
       if (config === current && store(next)) render();
     });
+    sync.error = null;
     if (config === current) localStorage.setItem(KEYS.synced, text);
   } catch (error) {
     if (!(error instanceof SyncError)) console.error(error);
@@ -252,7 +252,11 @@ $('sync-form').addEventListener('submit', async (event) => {
   }
 });
 
-$('sync-now').addEventListener('click', runSync);
+$('sync-now').addEventListener('click', async () => {
+  $('sync-now').disabled = true;
+  await runSync();
+  $('sync-now').disabled = false;
+});
 $('disconnect').addEventListener('click', () => {
   config = null;
   localStorage.removeItem(KEYS.config);
@@ -382,6 +386,13 @@ document.addEventListener('visibilitychange', async () => {
   (await swReady)?.update().catch(() => {});
 });
 setInterval(refreshToday, 30_000);
+
+// Com a app aberta, vai buscar o que o outro telemóvel registou. Depois de um erro espera mais tempo.
+setInterval(() => {
+  if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+  const wait = sync.error && !sync.error.offline ? 300_000 : 14_000;
+  if (Date.now() - sync.at >= wait) runSync();
+}, 15_000);
 
 $('version').textContent = `v${VERSION}`;
 navigator.storage?.persist?.();

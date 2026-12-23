@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { addDays, buildRows, changeDay, emptyState, merge, parseState, serialize, setStart, summarize } from '../core.js';
+import { addDays, buildRows, changeDay, emptyState, merge, parseState, serialize, setStart, summarize, upgradeLocal } from '../core.js';
 import { nextVersion } from '../scripts/bump.js';
 import { syncOnce } from '../github.js';
 
@@ -69,6 +69,28 @@ test('sincronizar junta com o servidor quando outro aparelho grava primeiro', as
   file = 'estragado';
   await assert.rejects(syncOnce({ repo: 'a/b', token: 'x' }, () => local, () => {}), /legível/);
   assert.equal(file, 'estragado');
+});
+
+test('MyP num telemóvel e Eu no outro, no mesmo dia, ficam os dois', () => {
+  const day = '2026-12-23';
+  const base = changeDay(emptyState(), day, 'eu', 1, 10);
+  const a = changeDay(base, day, 'myp', 1, 20);
+  const b = changeDay(base, day, 'eu', 1, 30);
+  for (const m of [merge(a, b), merge(b, a)]) assert.deepEqual([m.days[day].myp, m.days[day].eu], [1, 2]);
+  const undone = changeDay(a, day, 'myp', -1, 40);
+  assert.equal(merge(undone, a).days[day].myp, 0);
+});
+
+test('dados da v0.0.1 passam para o formato novo sem perdas', () => {
+  const v1 = (days) => ({ schema: 1, start: { value: '2026-12-20', t: 3 }, days });
+  const synced = v1({ '2026-12-22': { myp: 1, eu: 1, t: 10 } });
+  const local = upgradeLocal(v1({ '2026-12-22': { myp: 2, eu: 1, t: 50 }, '2026-12-23': { myp: 0, eu: 1, t: 60 } }), synced);
+  assert.equal(local.start.value, '2026-12-20');
+  // O outro telemóvel, já atualizado, mexeu em Eu às 40.
+  const other = changeDay(parseState(synced), '2026-12-22', 'eu', 3, 40);
+  const m = merge(local, other);
+  assert.deepEqual([m.days['2026-12-22'].myp, m.days['2026-12-22'].eu, m.days['2026-12-23'].eu], [2, 4, 1]);
+  assert.throws(() => parseState({ schema: 3, days: {} }), /Atualiza/);
 });
 
 test('versões', () => {
