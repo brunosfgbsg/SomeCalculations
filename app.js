@@ -3,6 +3,7 @@ import {
   serialize, setStart, summarize, toKey, upgradeLocal,
 } from './core.js';
 import { renderDashboard } from './charts.js';
+import { buildWorkbook } from './excel.js';
 import { SyncError, checkRepo, syncOnce } from './github.js';
 import { VERSION } from './version.js';
 
@@ -281,6 +282,40 @@ $('disconnect').addEventListener('click', () => {
   sync.error = null;
   renderSync();
   $('sync-note').textContent = 'Desligado. Os dados continuam neste telemóvel e no GitHub.';
+});
+
+/* ---------- Excel ---------- */
+
+const isApple = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+// No iPhone, uma app instalada não tem descargas: usa o menu Partilhar, que inclui "Guardar em Ficheiros".
+async function saveFile(file) {
+  if (isApple && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return 'Ficheiro entregue.';
+    } catch (error) {
+      if (error.name === 'AbortError') return '';
+    }
+  }
+  const url = URL.createObjectURL(file);
+  el('a', { href: url, download: file.name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return `Guardado como “${file.name}”.`;
+}
+
+$('export-excel').addEventListener('click', async () => {
+  const note = $('export-note');
+  $('export-excel').disabled = true;
+  try {
+    const blob = buildWorkbook(buildRows(state, today));
+    note.textContent = await saveFile(new File([blob], `Some Calculations ${today}.xlsx`, { type: blob.type }));
+  } catch (error) {
+    console.error(error);
+    note.textContent = 'Não consegui criar o ficheiro. Tenta outra vez.';
+  } finally {
+    $('export-excel').disabled = false;
+  }
 });
 
 /* ---------- Atualizações ---------- */

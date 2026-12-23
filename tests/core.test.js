@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { addDays, buildRows, byWeekday, changeDay, changeTimes, dayTimes, forecast, emptyState, merge, parseState, records, serialize, setStart, summarize, upgradeLocal } from '../core.js';
 import { nextVersion } from '../scripts/bump.js';
+import { buildSheet } from '../excel.js';
 import { syncOnce } from '../github.js';
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
@@ -127,6 +128,17 @@ test('previsão, semana e recordes', () => {
   const r = records(buildRows(s, '2026-12-24'));
   assert.deepEqual([r.best.key, r.longest, r.current], ['2026-12-22', 2, 2]);
   assert.equal(records(buildRows(s, '2026-12-25')).current, 0);
+});
+
+test('o Excel tem uma linha por dia, com fórmulas e o Times alterado', () => {
+  let s = changeDay(emptyState(), '2026-12-22', 'myp', 2);
+  s = changeTimes(changeDay(s, '2026-12-23', 'eu', 1), '2026-12-23', 1);
+  const xml = buildSheet(buildRows(s, '2026-12-24'));
+  assert.ok(xml.includes('<c r="B7" s="3"><v>46378</v></c>'));
+  assert.ok(xml.includes('<f>C8+F7</f><v>2</v>'));
+  assert.ok(xml.includes('<c r="H8" s="1"><v>2</v></c>'));
+  assert.ok(xml.includes('<f>IF(AND(C9=0,D9=0),0,1)</f><v>0</v>'));
+  assert.ok(!xml.includes('r="B10"'));
 });
 
 test('versões', () => {
