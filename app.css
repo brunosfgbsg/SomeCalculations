@@ -281,6 +281,7 @@ nav a:focus-visible { outline-offset: -4px; }
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 56px;
   max-width: 456px;
   margin-inline: auto;
   padding: 4px 8px 4px 20px;

@@ -326,7 +326,12 @@ const swReady = 'serviceWorker' in navigator
   : Promise.resolve(null);
 
 function watchWorker(worker) {
-  const show = () => { if (worker.state === 'installed' && navigator.serviceWorker.controller) $('banner').hidden = false; };
+  const show = () => {
+    if (worker.state !== 'installed' || !navigator.serviceWorker.controller) return;
+    $('banner-text').textContent = 'Há uma versão nova.';
+    $('banner-update').hidden = false;
+    $('banner').hidden = false;
+  };
   show();
   worker.addEventListener('statechange', show);
 }
@@ -348,43 +353,64 @@ const installed = (worker) => new Promise((resolve, reject) => {
   worker.addEventListener('statechange', check);
 });
 
-async function updateApp() {
+const within = (ms, promise) => Promise.race([
+  promise,
+  new Promise((_, reject) => { setTimeout(() => reject(new Error('demorou demasiado')), ms); }),
+]);
+
+// Procura e instala. Devolve a versão publicada se não havia nada para instalar; caso contrário a página recarrega.
+async function installLatest(onInstall) {
+  const reg = await swReady;
+  let latest = null;
+  try {
+    const res = await fetch('version.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`version.json: ${res.status}`);
+    latest = (await res.json()).version;
+    await reg?.update();
+  } catch (error) {
+    // Sem rede ainda se pode ativar uma versão já descarregada.
+    if (!reg?.waiting) throw error;
+  }
+  const worker = reg?.installing ?? reg?.waiting;
+  if (!worker) return latest;
+  onInstall?.(latest);
+  await within(60_000, installed(worker));
+  reloading = true;
+  worker.postMessage('ativar');
+  // O recarregamento interrompe esta espera. Se ela acabar, é porque algo falhou.
+  return within(10_000, new Promise(() => {}));
+}
+
+$('update').addEventListener('click', async () => {
   const note = $('update-note');
   $('update').disabled = true;
   $('banner').hidden = true;
   note.textContent = 'A procurar…';
   try {
-    const res = await fetch('version.json', { cache: 'no-store' });
-    if (!res.ok) throw new Error(`version.json: ${res.status}`);
-    const latest = (await res.json()).version;
-    const reg = await swReady;
-    if (!reg) {
-      location.reload();
-      return;
-    }
-    await reg.update();
-    const worker = reg.installing ?? reg.waiting;
-    if (worker) {
-      note.textContent = `A instalar a v${latest}…`;
-      await installed(worker);
-      reloading = true;
-      worker.postMessage('ativar');
-      return;
-    }
+    const latest = await installLatest((v) => { note.textContent = v ? `A instalar a v${v}…` : 'A instalar…'; });
     note.textContent = latest === VERSION
       ? 'Já tens a versão mais recente.'
       : `A v${latest} ainda está a ser publicada. Tenta daqui a uns minutos.`;
   } catch {
-    note.textContent = 'Não consegui procurar. Confirma se tens rede e tenta outra vez.';
+    note.textContent = 'A atualização não correu bem. Confirma se tens rede e tenta outra vez.';
   } finally {
     $('update').disabled = false;
   }
-}
+});
 
-$('update').addEventListener('click', updateApp);
-$('banner-update').addEventListener('click', () => {
-  location.hash = 'definicoes';
-  updateApp();
+// Pelo aviso, a app volta ao ecrã Dia. Só vai às Definições se for preciso tentar outra vez.
+$('banner-update').addEventListener('click', async () => {
+  $('banner-text').textContent = 'A atualizar…';
+  $('banner-update').hidden = true;
+  location.hash = 'dia';
+  try {
+    await installLatest();
+    location.reload();
+  } catch {
+    $('banner').hidden = true;
+    location.hash = 'definicoes';
+    $('update-note').textContent = 'A atualização não correu bem. Toca em “Atualizar a app” para tentar outra vez.';
+  }
 });
 
 /* ---------- Gestos ---------- */
