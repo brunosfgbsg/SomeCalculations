@@ -1,13 +1,15 @@
 import {
-  addDays, buildRows, changeDay, emptyState, firstDay, fromKey, getDay, isDateKey,
+  addDays, autoTimes, buildRows, changeDay, changeTimes, dayTimes, emptyState, firstDay, fromKey, getDay, isDateKey,
   serialize, setStart, summarize, toKey, upgradeLocal,
 } from './core.js';
+import { renderDashboard } from './charts.js';
 import { SyncError, checkRepo, syncOnce } from './github.js';
 import { VERSION } from './version.js';
 
 const $ = (id) => document.getElementById(id);
 const KEYS = { data: 'sc.dados', synced: 'sc.sincronizado', config: 'sc.github' };
-const VIEWS = ['dia', 'historico', 'definicoes'];
+const NAMES = { myp: 'MyP', eu: 'Eu', times: 'Times' };
+const VIEWS = ['dia', 'dashboard', 'historico', 'definicoes'];
 
 /* ---------- Dados no telemóvel ---------- */
 
@@ -73,14 +75,14 @@ function renderWeek() {
   $('week').replaceChildren(...Array.from({ length: 7 }, (_, i) => {
     const key = addDays(end, i - 6);
     const date = fromKey(key);
-    const { myp, eu } = getDay(state, key);
-    const button = el('button', { type: 'button', className: myp || eu ? 'day used' : 'day', disabled: key < first },
+    const day = getDay(state, key);
+    const button = el('button', { type: 'button', className: dayTimes(day) ? 'day used' : 'day', disabled: key < first },
       el('span', { textContent: weekday.format(date).replace('.', '').slice(0, 3) }),
       el('b', { textContent: date.getDate() }),
       el('i'));
     button.dataset.day = key;
     button.setAttribute('aria-pressed', key === selected);
-    button.setAttribute('aria-label', `${longDate.format(date)}, ${myp + eu} no total`);
+    button.setAttribute('aria-label', `${longDate.format(date)}, ${day.myp + day.eu} no total`);
     return button;
   }));
   if (focused) $('week').querySelector(`[data-day="${focused}"]`)?.focus();
@@ -96,6 +98,10 @@ function renderDay(summary) {
     document.querySelector(`.minus[data-field=${field}]`).disabled = day[field] === 0;
   }
   $('day-total').textContent = day.myp + day.eu;
+  const times = dayTimes(day);
+  $('value-times').textContent = times;
+  $('times-note').textContent = times === autoTimes(day) ? 'automático' : 'alterado';
+  document.querySelector('.minus[data-field=times][data-delta="-1"]').disabled = times === autoTimes(day);
   $('stat-tt').textContent = stat(summary.tripsPerTime);
   $('stat-td').textContent = stat(summary.timesPerDay);
   $('stat-pd').textContent = stat(summary.tripsPerDay);
@@ -149,11 +155,17 @@ function renderSync() {
   }
 }
 
+// Os gráficos precisam da largura real, por isso só se desenham à vista.
+function drawDashboard() {
+  if (!$('view-dashboard').hidden) renderDashboard($('dashboard'), buildRows(state, today), today);
+}
+
 function render() {
   const rows = buildRows(state, today);
   const summary = summarize(rows);
   renderDay(summary);
   renderHistory(rows, summary);
+  drawDashboard();
   renderSync();
   if (document.activeElement !== $('start')) $('start').value = state.start.value;
   $('start').max = today;
@@ -168,6 +180,10 @@ function showView(focus = true) {
     if (name === view) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  // A animação de entrada corre só ao abrir o separador, não a cada sincronização.
+  $('dashboard').classList.add('enter');
+  drawDashboard();
+  setTimeout(() => $('dashboard').classList.remove('enter'), 1500);
   if (focus) {
     scrollTo(0, 0);
     document.querySelector(`#view-${view} h1`).focus({ preventScroll: true });
@@ -343,21 +359,22 @@ document.querySelector('main').addEventListener('click', (event) => {
   if (counter) {
     const { field } = counter.dataset;
     const before = state;
-    edit(changeDay(state, selected, field, Number(counter.dataset.delta)));
+    const delta = Number(counter.dataset.delta);
+    edit(field === 'times' ? changeTimes(state, selected, delta) : changeDay(state, selected, field, delta));
     if (state === before) return;
     navigator.vibrate?.(12);
     const value = $(`value-${field}`);
     value.classList.remove('bump');
     void value.offsetWidth;
     value.classList.add('bump');
-    $('announce').textContent = `${field === 'myp' ? 'MyP' : 'Eu'}: ${getDay(state, selected)[field]}`;
+    $('announce').textContent = `${NAMES[field]}: ${value.textContent}`;
     return;
   }
   const day = event.target.closest('[data-day]');
   if (day) {
     selected = day.dataset.day;
     render();
-    if (location.hash === '#historico') location.hash = 'dia';
+    if (['#historico', '#dashboard'].includes(location.hash)) location.hash = 'dia';
   }
 });
 
@@ -369,6 +386,12 @@ $('start').addEventListener('change', () => {
 $('status').addEventListener('click', () => { location.hash = 'definicoes'; });
 
 addEventListener('hashchange', () => showView());
+let lastWidth = innerWidth;
+addEventListener('resize', () => {
+  if (innerWidth === lastWidth) return;
+  lastWidth = innerWidth;
+  drawDashboard();
+});
 addEventListener('online', () => { renderSync(); scheduleSync(0); });
 addEventListener('offline', renderSync);
 addEventListener('storage', (event) => {

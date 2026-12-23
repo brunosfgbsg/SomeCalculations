@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { addDays, buildRows, changeDay, emptyState, merge, parseState, serialize, setStart, summarize, upgradeLocal } from '../core.js';
+import { addDays, buildRows, byWeekday, changeDay, changeTimes, dayTimes, forecast, emptyState, merge, parseState, records, serialize, setStart, summarize, upgradeLocal } from '../core.js';
 import { nextVersion } from '../scripts/bump.js';
 import { syncOnce } from '../github.js';
 
@@ -91,6 +91,42 @@ test('dados da v0.0.1 passam para o formato novo sem perdas', () => {
   const m = merge(local, other);
   assert.deepEqual([m.days['2026-12-22'].myp, m.days['2026-12-22'].eu, m.days['2026-12-23'].eu], [2, 4, 1]);
   assert.throws(() => parseState({ schema: 3, days: {} }), /Atualiza/);
+});
+
+test('Times segue a regra e pode ser alterado', () => {
+  const day = '2026-12-22';
+  const times = (s) => dayTimes(s.days[day]);
+  let s = changeDay(emptyState(), day, 'eu', 1, 10);
+  assert.equal(times(s), 1);
+  assert.ok(!serialize(s).includes('times'));
+  s = changeTimes(s, day, 1, 20);
+  assert.equal(times(s), 2);
+  assert.equal(buildRows(s, day)[0].times, 2);
+  assert.equal(times(parseState(JSON.parse(serialize(s)))), 2);
+  assert.equal(changeTimes(changeTimes(s, day, -1, 30), day, -1, 40).days[day].times, 0);
+  assert.equal(times(changeDay(s, day, 'eu', -1, 50)), 0);
+
+  // A v0.0.2 regrava o dia sem Times: quem o tem volta a pô-lo.
+  const old = parseState(JSON.parse(serialize(s)));
+  Object.assign(old.days[day], { times: 0, tTimes: 0, myp: 3, tMyp: 60 });
+  const m = merge(old, s).days[day];
+  assert.deepEqual([m.myp, m.eu, m.times], [3, 1, 2]);
+});
+
+test('previsão, semana e recordes', () => {
+  let s = changeDay(emptyState(), '2026-12-22', 'myp', 2);
+  s = changeDay(s, '2026-12-23', 'eu', 1);
+  let f = forecast(buildRows(s, '2026-12-23'));
+  // 366 dias de 22/12/2026 a 22/12/2027: 1 MyP e 0,5 Eu por dia.
+  assert.deepEqual([f.myp, f.eu, f.total, f.times, f.remaining, f.range], [366, 183, 549, 366, 364, null]);
+  f = forecast(buildRows(s, '2027-01-10'));
+  assert.ok(f.range[0] >= 3 && f.range[0] < f.total && f.range[1] > f.total);
+  f = forecast(buildRows(s, '2028-01-10'));
+  assert.deepEqual([f.total, f.remaining, f.range], [3, 0, null]);
+  assert.deepEqual(byWeekday(buildRows(s, '2026-12-23')), [null, 2, 1, null, null, null, null]);
+  const r = records(buildRows(s, '2026-12-24'));
+  assert.deepEqual([r.best.key, r.longest, r.current], ['2026-12-22', 2, 2]);
+  assert.equal(records(buildRows(s, '2026-12-25')).current, 0);
 });
 
 test('versões', () => {

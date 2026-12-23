@@ -43,6 +43,12 @@
         <p class="total"><span id="day-total">0</span> no total</p>
         <button class="minus" type="button" data-field="eu" data-delta="-1" aria-label="Tirar um a Eu">−</button>
       </div>
+      <div class="times" role="group" aria-labelledby="times-name">
+        <p><span id="times-name">Times</span> <small id="times-note"></small></p>
+        <button class="minus" type="button" data-field="times" data-delta="-1" aria-label="Tirar um a Times">−</button>
+        <output id="value-times">0</output>
+        <button class="minus" type="button" data-field="times" data-delta="1" aria-label="Juntar um a Times">+</button>
+      </div>
       <p class="sr" id="announce" aria-live="polite"></p>
 
       <dl class="stats">
@@ -50,6 +56,11 @@
         <div><dd id="stat-td"></dd><dt>Times / dia</dt></div>
         <div><dd id="stat-pd"></dd><dt>Trips / dia</dt></div>
       </dl>
+    </section>
+
+    <section id="view-dashboard" hidden>
+      <h1 tabindex="-1">Dashboard</h1>
+      <div id="dashboard"></div>
     </section>
 
     <section id="view-historico" hidden>
@@ -108,6 +119,7 @@
 
   <nav aria-label="Secções">
     <a href="#dia">Dia</a>
+    <a href="#dashboard">Dashboard</a>
     <a href="#historico">Histórico</a>
     <a href="#definicoes">Definições</a>
   </nav>
