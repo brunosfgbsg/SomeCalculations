@@ -8,6 +8,7 @@ import { SyncError, checkRepo, syncOnce } from './github.js';
 import { VERSION } from './version.js';
 
 const $ = (id) => document.getElementById(id);
+const main = document.querySelector('main');
 const KEYS = { data: 'sc.dados', synced: 'sc.sincronizado', config: 'sc.github' };
 const NAMES = { myp: 'MyP', eu: 'Eu', times: 'Times' };
 const VIEWS = ['dia', 'dashboard', 'historico', 'definicoes'];
@@ -172,6 +173,12 @@ function render() {
   $('start').max = today;
 }
 
+// Troca de ecrã sem criar histórico: no iPhone, o gesto a partir da margem não tem para onde voltar.
+function go(view) {
+  history.replaceState(null, '', `#${view}`);
+  showView();
+}
+
 function showView(focus = true) {
   const hash = location.hash.slice(1);
   const view = VIEWS.includes(hash) ? hash : 'dia';
@@ -186,7 +193,7 @@ function showView(focus = true) {
   drawDashboard();
   setTimeout(() => $('dashboard').classList.remove('enter'), 1500);
   if (focus) {
-    scrollTo(0, 0);
+    main.scrollTo(0, 0);
     document.querySelector(`#view-${view} h1`).focus({ preventScroll: true });
   }
 }
@@ -402,20 +409,20 @@ $('update').addEventListener('click', async () => {
 $('banner-update').addEventListener('click', async () => {
   $('banner-text').textContent = 'A atualizar…';
   $('banner-update').hidden = true;
-  location.hash = 'dia';
+  go('dia');
   try {
     await installLatest();
     location.reload();
   } catch {
     $('banner').hidden = true;
-    location.hash = 'definicoes';
+    go('definicoes');
     $('update-note').textContent = 'A atualização não correu bem. Toca em “Atualizar a app” para tentar outra vez.';
   }
 });
 
 /* ---------- Gestos ---------- */
 
-document.querySelector('main').addEventListener('click', (event) => {
+main.addEventListener('click', (event) => {
   const counter = event.target.closest('[data-delta]');
   if (counter) {
     const { field } = counter.dataset;
@@ -435,7 +442,7 @@ document.querySelector('main').addEventListener('click', (event) => {
   if (day) {
     selected = day.dataset.day;
     render();
-    if (['#historico', '#dashboard'].includes(location.hash)) location.hash = 'dia';
+    if (['#historico', '#dashboard'].includes(location.hash)) go('dia');
   }
 });
 
@@ -444,9 +451,22 @@ $('start').addEventListener('change', () => {
   if (isDateKey(value) && value <= today && value >= '2000-01-01') edit(setStart(state, value));
   else $('start').value = state.start.value;
 });
-$('status').addEventListener('click', () => { location.hash = 'definicoes'; });
+$('status').addEventListener('click', () => { go('definicoes'); });
 
+document.querySelector('nav').addEventListener('click', (event) => {
+  const link = event.target.closest('a');
+  if (!link) return;
+  event.preventDefault();
+  go(link.hash.slice(1));
+});
 addEventListener('hashchange', () => showView());
+
+// Um ecrã que cabe inteiro não desliza; os mais longos continuam a deslizar na vertical.
+const fit = new ResizeObserver(() => main.classList.toggle('still', main.scrollHeight <= main.clientHeight + 1));
+for (const node of [main, ...main.children]) fit.observe(node);
+
+// O Safari ignora o bloqueio de zoom do viewport; este evento só existe nele.
+document.addEventListener('gesturestart', (event) => event.preventDefault());
 let lastWidth = innerWidth;
 addEventListener('resize', () => {
   if (innerWidth === lastWidth) return;
