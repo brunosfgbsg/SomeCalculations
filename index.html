@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#f5c6cd">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Calculations">
+  <title>Some Calculations</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preload" href="fonts/bodoni-moda-latin-wght-italic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <span class="brand">Some Calculations</span>
+    <button class="status" id="status" type="button"></button>
+  </header>
+
+  <main>
+    <section id="view-dia" aria-labelledby="day-title">
+      <h1 id="day-title" tabindex="-1"></h1>
+      <div class="week" id="week" role="group" aria-label="Escolher o dia"></div>
+
+      <div class="petals">
+        <button class="petal petal-myp" type="button" data-field="myp" data-delta="1">
+          <span class="petal-value" id="value-myp">0</span>
+          <span class="petal-name">MyP</span>
+        </button>
+        <button class="petal petal-eu" type="button" data-field="eu" data-delta="1">
+          <span class="petal-value" id="value-eu">0</span>
+          <span class="petal-name">Eu</span>
+        </button>
+      </div>
+      <div class="under">
+        <button class="minus" type="button" data-field="myp" data-delta="-1" aria-label="Tirar um a MyP">−</button>
+        <p class="total"><span id="day-total">0</span> no total</p>
+        <button class="minus" type="button" data-field="eu" data-delta="-1" aria-label="Tirar um a Eu">−</button>
+      </div>
+      <p class="sr" id="announce" aria-live="polite"></p>
+
+      <dl class="stats">
+        <div><dd id="stat-tt"></dd><dt>Trips / Times</dt></div>
+        <div><dd id="stat-td"></dd><dt>Times / dia</dt></div>
+        <div><dd id="stat-pd"></dd><dt>Trips / dia</dt></div>
+      </dl>
+    </section>
+
+    <section id="view-historico" hidden>
+      <h1 tabindex="-1">Histórico</h1>
+      <p class="lead" id="history-lead"></p>
+      <div id="history"></div>
+    </section>
+
+    <section id="view-definicoes" hidden>
+      <h1 tabindex="-1">Definições</h1>
+
+      <div class="group">
+        <h2>Aplicação</h2>
+        <p>Estás a usar a versão <strong id="version"></strong>.</p>
+        <button class="action" id="update" type="button">Atualizar a app</button>
+        <p class="note" id="update-note" role="status"></p>
+      </div>
+
+      <div class="group">
+        <h2>Sincronização</h2>
+        <div id="sync-off">
+          <p>Os dados já ficam guardados neste telemóvel. Para os ter também no teu repositório privado do GitHub:</p>
+          <ol>
+            <li><a id="link-token" target="_blank" rel="noopener noreferrer">Cria a chave de acesso</a>. Em “Repository access” escolhe só esse repositório e em “Contents” escolhe “Read and write”.</li>
+            <li>Cola aqui a chave. Fica apenas neste telemóvel.</li>
+          </ol>
+          <form id="sync-form">
+            <label for="repo">Repositório</label>
+            <input id="repo" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+            <label for="token">Chave de acesso</label>
+            <input id="token" type="password" autocomplete="off" placeholder="github_pat_…" required>
+            <button class="action" id="connect" type="submit">Ligar</button>
+          </form>
+        </div>
+        <div id="sync-on" hidden>
+          <p>Ligado a <strong id="sync-repo"></strong>.</p>
+          <button class="action" id="sync-now" type="button">Sincronizar agora</button>
+          <button class="quiet" id="disconnect" type="button">Desligar e apagar a chave deste telemóvel</button>
+        </div>
+        <p class="note" id="sync-note" role="status"></p>
+      </div>
+
+      <div class="group">
+        <h2>Contagem</h2>
+        <label for="start">Primeiro dia</label>
+        <input id="start" type="date" required>
+        <p class="note">As médias contam todos os dias desde esta data até hoje.</p>
+      </div>
+    </section>
+  </main>
+
+  <div class="banner" id="banner" hidden>
+    <span>Há uma versão nova.</span>
+    <button type="button" id="banner-update">Atualizar</button>
+  </div>
+
+  <nav aria-label="Secções">
+    <a href="#dia">Dia</a>
+    <a href="#historico">Histórico</a>
+    <a href="#definicoes">Definições</a>
+  </nav>
+</body>
+</html>

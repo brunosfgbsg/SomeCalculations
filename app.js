@@ -1,0 +1,390 @@
+import {
+  addDays, buildRows, changeDay, emptyState, firstDay, fromKey, getDay, isDateKey,
+  parseState, serialize, setStart, summarize, toKey,
+} from './core.js';
+import { SyncError, checkRepo, syncOnce } from './github.js';
+import { VERSION } from './version.js';
+
+const $ = (id) => document.getElementById(id);
+const KEYS = { data: 'sc.dados', synced: 'sc.sincronizado', config: 'sc.github' };
+const VIEWS = ['dia', 'historico', 'definicoes'];
+
+/* ---------- Dados no telemóvel ---------- */
+
+function loadState() {
+  const text = localStorage.getItem(KEYS.data);
+  if (!text) return emptyState();
+  try {
+    return parseState(JSON.parse(text));
+  } catch {
+    // Guarda o que lá estava antes de começar de novo.
+    localStorage.setItem(`${KEYS.data}.ilegivel`, text);
+    return emptyState();
+  }
+}
+
+let state = loadState();
+let today = toKey(new Date());
+let selected = today;
+let config = JSON.parse(localStorage.getItem(KEYS.config) ?? 'null');
+let sync = { busy: false, again: false, error: null };
+
+const isSynced = () => localStorage.getItem(KEYS.synced) === serialize(state);
+
+function store(next) {
+  try {
+    localStorage.setItem(KEYS.data, serialize(next));
+  } catch {
+    $('announce').textContent = 'Não consegui guardar: o telemóvel não tem espaço.';
+    $('status').textContent = 'Não guardado: sem espaço';
+    return false;
+  }
+  state = next;
+  return true;
+}
+
+function edit(next) {
+  if (next === state || !store(next)) return;
+  render();
+  scheduleSync();
+}
+
+/* ---------- Ecrã ---------- */
+
+const format = (options) => new Intl.DateTimeFormat('pt-PT', options);
+const longDate = format({ weekday: 'long', day: 'numeric', month: 'long' });
+const weekday = format({ weekday: 'short' });
+const monthName = format({ month: 'long', year: 'numeric' });
+const decimals = new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+const stat = (n) => (n === null ? '–' : decimals.format(n));
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function renderWeek() {
+  const first = firstDay(state, today);
+  const ahead = addDays(selected, 3);
+  const end = ahead > today ? today : ahead;
+  const focused = document.activeElement?.dataset?.day;
+  $('week').replaceChildren(...Array.from({ length: 7 }, (_, i) => {
+    const key = addDays(end, i - 6);
+    const date = fromKey(key);
+    const { myp, eu } = getDay(state, key);
+    const button = el('button', { type: 'button', className: myp || eu ? 'day used' : 'day', disabled: key < first },
+      el('span', { textContent: weekday.format(date).replace('.', '').slice(0, 3) }),
+      el('b', { textContent: date.getDate() }),
+      el('i'));
+    button.dataset.day = key;
+    button.setAttribute('aria-pressed', key === selected);
+    button.setAttribute('aria-label', `${longDate.format(date)}, ${myp + eu} no total`);
+    return button;
+  }));
+  if (focused) $('week').querySelector(`[data-day="${focused}"]`)?.focus();
+}
+
+function renderDay(summary) {
+  const day = getDay(state, selected);
+  $('day-title').textContent = capital(longDate.format(fromKey(selected)));
+  renderWeek();
+  for (const [field, name] of [['myp', 'MyP'], ['eu', 'Eu']]) {
+    $(`value-${field}`).textContent = day[field];
+    document.querySelector(`.petal[data-field=${field}]`).setAttribute('aria-label', `Juntar um a ${name}. Tem ${day[field]}.`);
+    document.querySelector(`.minus[data-field=${field}]`).disabled = day[field] === 0;
+  }
+  $('day-total').textContent = day.myp + day.eu;
+  $('stat-tt').textContent = stat(summary.tripsPerTime);
+  $('stat-td').textContent = stat(summary.timesPerDay);
+  $('stat-pd').textContent = stat(summary.tripsPerDay);
+}
+
+function renderHistory(rows, summary) {
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  $('history-lead').textContent =
+    `${plural(summary.trips, 'trip', 'trips')} e ${plural(summary.times, 'time', 'times')} em ${plural(summary.days, 'dia', 'dias')}.`;
+
+  const months = new Map();
+  for (const row of [...rows].reverse()) {
+    const month = row.key.slice(0, 7);
+    if (!months.has(month)) months.set(month, []);
+    months.get(month).push(row);
+  }
+  const heads = ['Dia', 'MyP', 'Eu', 'Total', 'Tot MyP', 'Tot Eu', 'Times'];
+  $('history').replaceChildren(...[...months.values()].map((list) => el('table', {},
+    el('caption', { textContent: capital(monthName.format(fromKey(list[0].key))) }),
+    el('thead', {}, el('tr', {}, ...heads.map((h) => el('th', { scope: 'col', textContent: h })))),
+    el('tbody', {}, ...list.map((row) => {
+      const date = fromKey(row.key);
+      const open = el('button', {
+        type: 'button',
+        textContent: `${date.getDate()} ${weekday.format(date).replace('.', '').slice(0, 3)}`,
+        ariaLabel: `Abrir ${longDate.format(date)}`,
+      });
+      open.dataset.day = row.key;
+      const cell = (value, sum) => el('td', { textContent: value, className: value === 0 ? 'zero' : sum ? 'sum' : '' });
+      return el('tr', {}, el('th', { scope: 'row' }, open),
+        cell(row.myp), cell(row.eu), cell(row.total, true), cell(row.totMyp), cell(row.totEu), cell(row.times));
+    })))));
+}
+
+function renderSync() {
+  let label = 'Guardado no telemóvel';
+  if (config) {
+    if (sync.error?.offline || !navigator.onLine) label = 'Sem rede, guardado aqui';
+    else if (sync.error) label = 'Sincronização com erro';
+    else if (sync.busy || !isSynced()) label = 'A sincronizar…';
+    else label = 'Sincronizado';
+  }
+  $('status').textContent = label;
+  $('sync-off').hidden = Boolean(config);
+  $('sync-on').hidden = !config;
+  $('sync-repo').textContent = config?.repo ?? '';
+  $('sync-now').disabled = sync.busy;
+  if (config) {
+    $('sync-note').textContent = sync.error?.offline || !navigator.onLine
+      ? 'Sem rede. A app sincroniza assim que voltar a haver ligação.'
+      : sync.error?.message ?? (label === 'Sincronizado' ? 'Está tudo guardado no GitHub.' : '');
+  }
+}
+
+function render() {
+  const rows = buildRows(state, today);
+  const summary = summarize(rows);
+  renderDay(summary);
+  renderHistory(rows, summary);
+  renderSync();
+  if (document.activeElement !== $('start')) $('start').value = state.start.value;
+  $('start').max = today;
+}
+
+function showView(focus = true) {
+  const hash = location.hash.slice(1);
+  const view = VIEWS.includes(hash) ? hash : 'dia';
+  for (const name of VIEWS) {
+    $(`view-${name}`).hidden = name !== view;
+    const link = document.querySelector(`nav a[href="#${name}"]`);
+    if (name === view) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  if (focus) {
+    scrollTo(0, 0);
+    document.querySelector(`#view-${view} h1`).focus({ preventScroll: true });
+  }
+}
+
+// À meia-noite, ou quando a app volta do fundo, "hoje" pode ter mudado.
+function refreshToday() {
+  const now = toKey(new Date());
+  if (now === today) return;
+  if (selected === today || selected > now) selected = now;
+  today = now;
+  render();
+}
+
+/* ---------- Sincronização ---------- */
+
+let syncTimer;
+function scheduleSync(delay = 2000) {
+  clearTimeout(syncTimer);
+  if (config) syncTimer = setTimeout(runSync, delay);
+}
+
+async function runSync() {
+  if (!config) return;
+  if (sync.busy) {
+    sync.again = true;
+    return;
+  }
+  const current = config;
+  sync = { busy: true, again: false, error: null };
+  renderSync();
+  try {
+    const text = await syncOnce(current, () => state, (next) => {
+      // Se entretanto desligou, não mexe nos dados locais.
+      if (config === current && store(next)) render();
+    });
+    if (config === current) localStorage.setItem(KEYS.synced, text);
+  } catch (error) {
+    if (!(error instanceof SyncError)) console.error(error);
+    sync.error = error instanceof SyncError ? error : new SyncError('A sincronização falhou. A app tenta de novo mais tarde.');
+  }
+  const more = sync.again || (!sync.error && !isSynced());
+  sync.busy = false;
+  if (config !== current) sync.error = null;
+  renderSync();
+  if (more) scheduleSync();
+}
+
+const defaultRepo = () => {
+  const { hostname } = location;
+  const owner = hostname.endsWith('.github.io') ? hostname.split('.')[0] : 'brunosfgbsg';
+  return `${owner}/SomeCalculations-dados`;
+};
+
+$('repo').value = defaultRepo();
+$('link-token').href = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({
+  name: 'Some Calculations', target_name: defaultRepo().split('/')[0], expires_in: '365', contents: 'write',
+})}`;
+
+$('sync-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const repo = $('repo').value.trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/*$/, '');
+  const token = $('token').value.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[\w-]+$/.test(token)) {
+    $('sync-note').textContent = 'Confirma o repositório (dono/nome) e a chave: um deles não tem o formato certo.';
+    return;
+  }
+  $('connect').disabled = true;
+  $('sync-note').textContent = 'A ligar…';
+  try {
+    await checkRepo({ repo, token });
+    config = { repo, token };
+    localStorage.setItem(KEYS.config, JSON.stringify(config));
+    $('token').value = '';
+    await runSync();
+  } catch (error) {
+    $('sync-note').textContent = error.message;
+  } finally {
+    $('connect').disabled = false;
+  }
+});
+
+$('sync-now').addEventListener('click', runSync);
+$('disconnect').addEventListener('click', () => {
+  config = null;
+  localStorage.removeItem(KEYS.config);
+  localStorage.removeItem(KEYS.synced);
+  clearTimeout(syncTimer);
+  sync.error = null;
+  renderSync();
+  $('sync-note').textContent = 'Desligado. Os dados continuam neste telemóvel e no GitHub.';
+});
+
+/* ---------- Atualizações ---------- */
+
+let reloading = false;
+const swReady = 'serviceWorker' in navigator
+  ? navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => null)
+  : Promise.resolve(null);
+
+function watchWorker(worker) {
+  const show = () => { if (worker.state === 'installed' && navigator.serviceWorker.controller) $('banner').hidden = false; };
+  show();
+  worker.addEventListener('statechange', show);
+}
+
+swReady.then((reg) => {
+  if (!reg) return;
+  if (reg.waiting) watchWorker(reg.waiting);
+  reg.addEventListener('updatefound', () => reg.installing && watchWorker(reg.installing));
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) location.reload(); });
+  reg.update().catch(() => {});
+});
+
+const installed = (worker) => new Promise((resolve, reject) => {
+  const check = () => {
+    if (worker.state === 'redundant') reject(new Error('instalação falhou'));
+    else if (worker.state !== 'installing') resolve();
+  };
+  check();
+  worker.addEventListener('statechange', check);
+});
+
+async function updateApp() {
+  const note = $('update-note');
+  $('update').disabled = true;
+  $('banner').hidden = true;
+  note.textContent = 'A procurar…';
+  try {
+    const res = await fetch('version.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`version.json: ${res.status}`);
+    const latest = (await res.json()).version;
+    const reg = await swReady;
+    if (!reg) {
+      location.reload();
+      return;
+    }
+    await reg.update();
+    const worker = reg.installing ?? reg.waiting;
+    if (worker) {
+      note.textContent = `A instalar a v${latest}…`;
+      await installed(worker);
+      reloading = true;
+      worker.postMessage('ativar');
+      return;
+    }
+    note.textContent = latest === VERSION
+      ? 'Já tens a versão mais recente.'
+      : `A v${latest} ainda está a ser publicada. Tenta daqui a uns minutos.`;
+  } catch {
+    note.textContent = 'Não consegui procurar. Confirma se tens rede e tenta outra vez.';
+  } finally {
+    $('update').disabled = false;
+  }
+}
+
+$('update').addEventListener('click', updateApp);
+$('banner-update').addEventListener('click', () => {
+  location.hash = 'definicoes';
+  updateApp();
+});
+
+/* ---------- Gestos ---------- */
+
+document.querySelector('main').addEventListener('click', (event) => {
+  const counter = event.target.closest('[data-delta]');
+  if (counter) {
+    const { field } = counter.dataset;
+    const before = state;
+    edit(changeDay(state, selected, field, Number(counter.dataset.delta)));
+    if (state === before) return;
+    navigator.vibrate?.(12);
+    const value = $(`value-${field}`);
+    value.classList.remove('bump');
+    void value.offsetWidth;
+    value.classList.add('bump');
+    $('announce').textContent = `${field === 'myp' ? 'MyP' : 'Eu'}: ${getDay(state, selected)[field]}`;
+    return;
+  }
+  const day = event.target.closest('[data-day]');
+  if (day) {
+    selected = day.dataset.day;
+    render();
+    if (location.hash === '#historico') location.hash = 'dia';
+  }
+});
+
+$('start').addEventListener('change', () => {
+  const { value } = $('start');
+  if (isDateKey(value) && value <= today && value >= '2000-01-01') edit(setStart(state, value));
+  else $('start').value = state.start.value;
+});
+$('status').addEventListener('click', () => { location.hash = 'definicoes'; });
+
+addEventListener('hashchange', () => showView());
+addEventListener('online', () => { renderSync(); scheduleSync(0); });
+addEventListener('offline', renderSync);
+addEventListener('storage', (event) => {
+  if (event.key === KEYS.data) state = loadState();
+  if (event.key === KEYS.config) config = JSON.parse(event.newValue ?? 'null');
+  render();
+});
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'hidden') {
+    if (config && !isSynced()) scheduleSync(0);
+    return;
+  }
+  refreshToday();
+  scheduleSync(0);
+  (await swReady)?.update().catch(() => {});
+});
+setInterval(refreshToday, 30_000);
+
+$('version').textContent = `v${VERSION}`;
+navigator.storage?.persist?.();
+render();
+showView(false);
+scheduleSync(0);
