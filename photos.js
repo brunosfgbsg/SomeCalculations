@@ -1,6 +1,7 @@
 // Fotos: reduzir, guardar no telemóvel (IndexedDB) e enquadrar a capa.
 const PHOTOS = 'fotos';
 const THUMBS = 'miniaturas';
+const KEYS = 'chaves';
 const THUMB_SIDE = 240;
 
 const done = (request) => new Promise((resolve, reject) => {
@@ -11,9 +12,9 @@ const done = (request) => new Promise((resolve, reject) => {
 let opening;
 async function table(name, mode) {
   opening ??= (() => {
-    const request = indexedDB.open('somecalculations', 2);
+    const request = indexedDB.open('somecalculations', 3);
     request.onupgradeneeded = () => {
-      for (const store of [PHOTOS, THUMBS]) {
+      for (const store of [PHOTOS, THUMBS, KEYS]) {
         if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store);
       }
     };
@@ -53,6 +54,11 @@ export async function removePhoto(name) {
 export const photoKeys = async () => new Set(await done((await table(PHOTOS, 'readonly')).getAllKeys()));
 export const hasPhoto = (keys, name) => keys.has(name) || keys.has(oldKey(name));
 
+// A chave da encriptação, tal como o browser a guarda: utilizável mas não legível.
+export const loadKey = async () => done((await table(KEYS, 'readonly')).get('atual'));
+export const saveKey = async (key) => done((await table(KEYS, 'readwrite')).put(key, 'atual'));
+export const forgetKey = async () => done((await table(KEYS, 'readwrite')).delete('atual'));
+
 // As miniaturas são pequenas, por isso carregam-se todas de uma vez.
 export async function putThumb(name, buffer) {
   await done((await table(THUMBS, 'readwrite')).put(buffer, name));
@@ -76,6 +82,9 @@ async function redraw(blob, size) {
     canvas.height = box.height;
     const context = canvas.getContext('2d');
     context.imageSmoothingQuality = 'high';
+    // Um PNG transparente ficaria preto em JPEG.
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, box.width, box.height);
     // Preenche a caixa e corta o que sobra, ao centro.
     const scale = Math.max(box.width / w, box.height / h);
     context.drawImage(image, (box.width - w * scale) / 2, (box.height - h * scale) / 2, w * scale, h * scale);

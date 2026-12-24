@@ -22,7 +22,7 @@ export const SCHEMA = 2;
 // O valor de uma foto é o nome do ficheiro, por isso só aceita letras e números. Vazio = sem foto.
 const PHOTO_RE = /^[a-z0-9]{0,40}$/;
 const NO_COVER = { value: '', x: .5, y: .5, zoom: 1, t: 0 };
-export const emptyState = () => ({ schema: SCHEMA, start: { value: DEFAULT_START, t: 0 }, cover: NO_COVER, photos: {}, days: {} });
+export const emptyState = () => ({ schema: SCHEMA, start: { value: DEFAULT_START, t: 0 }, cover: NO_COVER, zero: { value: '', t: 0 }, photos: {}, devices: {}, days: {} });
 
 const count = (v) => (Number.isInteger(v) && v >= 0 && v <= MAX_COUNT ? v : 0);
 const between = (v, min, max, other) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : other);
@@ -42,6 +42,10 @@ export function parseState(raw) {
   if (raw.cover && PHOTO_RE.test(raw.cover.value)) {
     const { value, x, y, zoom, t } = raw.cover;
     state.cover = { value, x: between(x, 0, 1, .5), y: between(y, 0, 1, .5), zoom: between(zoom, 1, 3, 1), t: stamp(t) };
+  }
+  if (raw.zero && PHOTO_RE.test(raw.zero.value)) state.zero = { value: raw.zero.value, t: stamp(raw.zero.t) };
+  for (const [id, device] of Object.entries(raw.devices ?? {})) {
+    if (PHOTO_RE.test(id)) state.devices[id] = { value: '', t: stamp(device?.t) };
   }
   for (const [key, photo] of Object.entries(raw.photos ?? {})) {
     if (isDateKey(key) && PHOTO_RE.test(photo?.value)) state.photos[key] = { value: photo.value, t: stamp(photo.t) };
@@ -85,12 +89,16 @@ export function serialize(state) {
   }
   const photos = {};
   for (const key of Object.keys(state.photos).sort()) photos[key] = { value: state.photos[key].value, t: state.photos[key].t };
+  const devices = {};
+  for (const id of Object.keys(state.devices).sort()) devices[id] = { t: state.devices[id].t };
   const { value, x, y, zoom, t } = state.cover;
   return JSON.stringify({
     schema: SCHEMA,
     start: { value: state.start.value, t: state.start.t },
     ...(t && { cover: { value, x, y, zoom, t } }),
+    ...(state.zero.t && { zero: { value: state.zero.value, t: state.zero.t } }),
     ...(Object.keys(photos).length && { photos }),
+    ...(Object.keys(devices).length && { devices }),
     days,
   }, null, 1);
 }
@@ -103,8 +111,11 @@ export function merge(a, b) {
   const out = emptyState();
   out.start = newer(a.start, b.start);
   out.cover = newer(a.cover, b.cover);
-  for (const key of new Set([...Object.keys(a.photos), ...Object.keys(b.photos)])) {
-    out.photos[key] = newer(a.photos[key] ?? b.photos[key], b.photos[key] ?? a.photos[key]);
+  out.zero = newer(a.zero, b.zero);
+  for (const map of ['photos', 'devices']) {
+    for (const key of new Set([...Object.keys(a[map]), ...Object.keys(b[map])])) {
+      out[map][key] = newer(a[map][key] ?? b[map][key], b[map][key] ?? a[map][key]);
+    }
   }
   for (const key of new Set([...Object.keys(a.days), ...Object.keys(b.days)])) {
     const x = getDay(a, key);
@@ -158,10 +169,18 @@ export const setCover = (state, change, now = Date.now()) =>
 export const setPhoto = (state, key, value, now = Date.now()) =>
   ({ ...state, photos: { ...state.photos, [key]: { value, t: Math.max(now, (state.photos[key]?.t ?? 0) + 1) } } });
 
+// A imagem que aparece nos dias com Times a zero.
+export const setZero = (state, value, now = Date.now()) => ({ ...state, zero: { value, t: Math.max(now, state.zero.t + 1) } });
+export const zeroName = (state) => (state.zero.value ? `zero-${state.zero.value}` : '');
+
+// Cada telemóvel que passou a encriptar deixa aqui o seu nome.
+export const addDevice = (state, id, now = Date.now()) => ({ ...state, devices: { ...state.devices, [id]: { value: '', t: now } } });
+
 // Nome de cada foto em uso, no telemóvel e no repositório: a capa primeiro e depois os dias, do mais recente para trás.
 export const photoName = (state, key) => (state.photos[key]?.value ? `dia-${state.photos[key].value}` : '');
 export const photoNames = (state) => [
   state.cover.value && `capa-${state.cover.value}`,
+  zeroName(state),
   ...Object.keys(state.photos).sort().reverse().map((key) => photoName(state, key)),
 ].filter(Boolean);
 

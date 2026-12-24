@@ -1,18 +1,21 @@
 import {
-  addDays, autoTimes, buildRows, changeDay, changeTimes, dayTimes, emptyState, firstDay, fromKey, getDay, isDateKey,
-  photoName, photoNames, serialize, setCover, setPhoto, setStart, summarize, toKey, upgradeLocal,
+  addDays, addDevice, autoTimes, buildRows, changeDay, changeTimes, dayTimes, emptyState, firstDay, fromKey, getDay, isDateKey,
+  photoName, photoNames, serialize, setCover, setPhoto, setStart, setZero, summarize, toKey, upgradeLocal, zeroName,
 } from './core.js';
 import { renderDashboard } from './charts.js';
 import { buildWorkbook } from './excel.js';
-import { SyncError, checkRepo, deletePhoto, downloadPhoto, syncOnce, uploadPhoto } from './github.js';
 import {
-  allThumbs, drag, frame, getPhoto, hasPhoto, photoKeys, putPhoto, putThumb, removePhoto, shrink, thumbnail,
+  SyncError, checkRepo, deletePhoto, downloadPhoto, readFile, syncOnce, unlock, uploadPhoto,
+} from './github.js';
+import {
+  allThumbs, drag, forgetKey, frame, getPhoto, hasPhoto, loadKey, photoKeys, putPhoto, putThumb, removePhoto, saveKey, shrink, thumbnail,
 } from './photos.js';
+import { ENCRYPTED, deriveKey, newLock } from './vault.js';
 import { VERSION } from './version.js';
 
 const $ = (id) => document.getElementById(id);
 const main = document.querySelector('main');
-const KEYS = { data: 'sc.dados', synced: 'sc.sincronizado', config: 'sc.github', send: 'sc.fotosPorEnviar', trash: 'sc.fotosPorApagar' };
+const KEYS = { data: 'sc.dados', synced: 'sc.sincronizado', config: 'sc.github', send: 'sc.fotosPorEnviar', trash: 'sc.fotosPorApagar', device: 'sc.aparelho' };
 const NAMES = { myp: 'MyP', eu: 'Eu', times: 'Times' };
 const VIEWS = ['dia', 'dashboard', 'historico', 'definicoes'];
 
@@ -121,13 +124,17 @@ function renderDay(summary) {
   $('stat-pd').textContent = stat(summary.tripsPerDay);
 }
 
+// A foto que se mostra num dia: a dele, ou a imagem dos dias a zero. Sem Times, a foto guardada fica escondida.
+const photoOf = (key) => (dayTimes(getDay(state, key)) ? photoName(state, key) : '');
+const pictureOf = (key) => (dayTimes(getDay(state, key)) ? photoName(state, key) : zeroName(state));
+
 // Miniatura que abre a foto, ou um + que leva ao dia a que ela falta.
 function photoButton(row) {
-  const name = photoName(state, row.key);
+  const name = pictureOf(row.key);
   if (!name && !row.times) return '';
   const label = longDate.format(fromKey(row.key));
   const button = el('button', { type: 'button', className: name ? 'mini' : 'mini missing', textContent: name ? '' : '+' });
-  button.setAttribute('aria-label', name ? `Ver a foto de ${label}` : `Juntar a foto de ${label}`);
+  button.setAttribute('aria-label', name ? `Ver a imagem de ${label}` : `Juntar a foto de ${label}`);
   if (name) {
     button.dataset.photo = row.key;
     if (thumbs.has(name)) button.append(el('img', { src: thumbs.get(name), alt: '' }));
@@ -174,22 +181,34 @@ function renderSync() {
     else if (sync.error) label = 'Sincronização com erro';
     else if (!isSynced()) label = 'A sincronizar…';
     else if (list(KEYS.send).length) label = 'A enviar fotos…';
-    else label = 'Sincronizado';
+    else label = config.salt ? 'Sincronizado' : 'Falta encriptar';
   }
   $('status').textContent = label;
-  $('sync-off').hidden = Boolean(config);
+  const locked = Boolean(config?.salt) && sync.error?.reason === 'password';
+  const protecting = Boolean(config) && !config.salt;
+  $('sync-form').hidden = Boolean(config?.salt) && !locked;
+  $('sync-intro').hidden = Boolean(config);
+  $('protect-intro').hidden = !protecting;
+  $('password-intro').hidden = !locked;
+  $('sync-steps').hidden = locked;
+  $('sync-where').hidden = locked;
+  $('repo').required = !locked;
+  $('token').required = !locked;
+  $('connect').textContent = locked ? 'Abrir' : protecting ? 'Encriptar' : 'Ligar';
   $('sync-on').hidden = !config;
   $('sync-repo').textContent = config?.repo ?? '';
+  $('sync-state').textContent = config?.salt ? ', com encriptação.' : ', sem encriptação.';
+  renderCounts();
   if (config) {
     $('sync-note').textContent = sync.error?.offline || !navigator.onLine
       ? 'Sem rede. A app sincroniza assim que voltar a haver ligação.'
-      : sync.error?.message ?? (label === 'Sincronizado' ? 'Está tudo guardado no GitHub.' : '');
+      : sync.error?.message ?? (isSynced() && !list(KEYS.send).length ? 'Está tudo guardado no GitHub.' : '');
   }
 }
 
 // Os gráficos precisam da largura real, por isso só se desenham à vista.
 function drawDashboard() {
-  if (!$('view-dashboard').hidden) renderDashboard($('dashboard'), buildRows(state, today), today, (key) => thumbs.get(photoName(state, key)) ?? '');
+  if (!$('view-dashboard').hidden) renderDashboard($('dashboard'), buildRows(state, today), today, (key) => thumbs.get(photoOf(key)) ?? '');
   if (!$('view-dashboard').hidden) renderMemory();
 }
 
@@ -200,6 +219,7 @@ function render() {
   renderHistory(rows, summary);
   drawDashboard();
   renderCover();
+  renderZero();
   renderSync();
   if (document.activeElement !== $('start')) $('start').value = state.start.value;
   $('start').max = today;
@@ -249,8 +269,18 @@ function scheduleSync(delay = 2000) {
   if (config) syncTimer = setTimeout(runSync, delay);
 }
 
+let moving = false; // a mudar de repositório: a sincronização normal espera
+
+// A chave da encriptação vive à parte, na base de dados do telemóvel.
+async function withKey(current) {
+  if (!current.salt) return current;
+  const key = await loadKey();
+  if (!key) throw new SyncError('Escreve a palavra-passe para abrir os dados encriptados.', 'password');
+  return { ...current, key };
+}
+
 async function runSync() {
-  if (!config) return;
+  if (!config || moving) return;
   if (sync.busy) {
     sync.again = true;
     return;
@@ -259,14 +289,14 @@ async function runSync() {
   sync = { busy: true, again: false, error: sync.error, at: Date.now() };
   renderSync();
   try {
-    const text = await syncOnce(current, () => state, (next) => {
+    const text = await syncOnce(await withKey(current), () => state, (next) => {
       // Se entretanto desligou, não mexe nos dados locais.
       if (config === current && store(next)) render();
     });
     sync.error = null;
     if (config === current) {
       localStorage.setItem(KEYS.synced, text);
-      await syncPhotos(current);
+      await syncPhotos(current, await withKey(current));
     }
   } catch (error) {
     if (!(error instanceof SyncError)) console.error(error);
@@ -282,39 +312,112 @@ async function runSync() {
 const defaultRepo = () => {
   const { hostname } = location;
   const owner = hostname.endsWith('.github.io') ? hostname.split('.')[0] : 'brunosfgbsg';
-  return `${owner}/SomeCalculations-dados`;
+  return `${owner}/SomeCalculations-cofre`;
 };
 
 $('repo').value = defaultRepo();
+$('link-repo').href = `https://github.com/new?${new URLSearchParams({ name: defaultRepo().split('/')[1], visibility: 'private' })}`;
 $('link-token').href = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({
-  name: 'Some Calculations', target_name: defaultRepo().split('/')[0], expires_in: '365', contents: 'write',
+  name: 'Some Calculations cofre', target_name: defaultRepo().split('/')[0], expires_in: '365', contents: 'write',
 })}`;
+
+// Abre (ou cria, se ainda não houver dados) o repositório encriptado com esta palavra-passe.
+async function openVault(repo, token, password) {
+  await checkRepo({ repo, token });
+  const file = await readFile({ repo, token });
+  if (file && file.raw?.schema !== ENCRYPTED) {
+    throw new SyncError('Esse repositório tem dados sem encriptação. Usa um repositório novo e vazio.');
+  }
+  const { salt, iterations } = file?.raw ?? newLock();
+  const key = await deriveKey(password, { salt, iterations });
+  if (file) await unlock({ key }, file.raw);
+  return { next: { repo, token, salt, iterations }, key };
+}
+
+// Antes de sair do repositório antigo, traz de lá tudo o que este telemóvel ainda não tem.
+async function collect(old) {
+  try {
+    await syncOnce(old, () => state, (next) => { if (store(next)) render(); });
+  } catch (error) {
+    // Se o antigo já foi apagado, vale o que está no telemóvel, que se junta ao novo.
+    if (error.reason === 'gone') return;
+    throw error;
+  }
+  const local = await photoKeys();
+  for (const name of photoNames(state)) {
+    if (hasPhoto(local, name)) continue;
+    const buffer = await downloadPhoto(old, name);
+    // null: só o outro telemóvel a tem, e é ele que a leva para o repositório novo.
+    if (!buffer) continue;
+    if (!name.startsWith('capa-')) await addThumb(name, buffer);
+    await putPhoto(name, buffer);
+  }
+}
+
+$('password-show').addEventListener('change', () => { $('password').type = $('password-show').checked ? 'text' : 'password'; });
 
 $('sync-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const repo = $('repo').value.trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/*$/, '');
-  const token = $('token').value.trim();
+  const note = $('sync-note');
+  const locked = Boolean(config?.salt);
+  const repo = locked ? config.repo : $('repo').value.trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/*$/, '');
+  const token = locked ? config.token : $('token').value.trim();
+  const password = $('password').value;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[\w-]+$/.test(token)) {
-    $('sync-note').textContent = 'Confirma o repositório (dono/nome) e a chave: um deles não tem o formato certo.';
+    note.textContent = 'Confirma o repositório (dono/nome) e a chave: um deles não tem o formato certo.';
+    return;
+  }
+  if (password.trim().length < 10) {
+    note.textContent = 'A palavra-passe precisa de pelo menos 10 caracteres.';
     return;
   }
   $('connect').disabled = true;
-  $('sync-note').textContent = 'A ligar…';
+  note.textContent = 'A preparar a encriptação…';
+  moving = true;
+  let done = false;
   try {
-    await checkRepo({ repo, token });
-    config = { repo, token };
-    localStorage.setItem(KEYS.config, JSON.stringify(config));
-    $('token').value = '';
-    // Pode ser outro repositório, que ainda não tem as fotos.
+    while (sync.busy) await new Promise((resolve) => { setTimeout(resolve, 100); });
+    const { next, key } = await openVault(repo, token, password);
+    if (config && !config.salt) {
+      note.textContent = 'A juntar tudo o que está no repositório antigo…';
+      await collect(config);
+    }
+    await saveKey(key);
+    if (!localStorage.getItem(KEYS.device)) localStorage.setItem(KEYS.device, newId());
     const local = await photoKeys();
     listAdd(KEYS.send, photoNames(state).filter((name) => hasPhoto(local, name)));
-    await runSync();
+    store(addDevice(state, localStorage.getItem(KEYS.device)));
+    config = next;
+    localStorage.setItem(KEYS.config, JSON.stringify(config));
+    localStorage.removeItem(KEYS.synced);
+    sync.error = null;
+    $('token').value = '';
+    $('password').value = '';
+    $('password-show').checked = false;
+    $('password').type = 'password';
+    done = true;
   } catch (error) {
-    $('sync-note').textContent = error.message;
+    if (!(error instanceof SyncError)) console.error(error);
+    note.textContent = error instanceof SyncError ? error.message : 'Não consegui ativar a encriptação. Nada foi alterado. Tenta outra vez.';
   } finally {
+    moving = false;
     $('connect').disabled = false;
   }
+  if (done) await runSync();
 });
+
+// Mostra se já se pode apagar o repositório antigo: os dois telemóveis ligados e as fotos todas aqui.
+async function renderCounts() {
+  if (!config?.salt) {
+    $('sync-count').textContent = '';
+    return;
+  }
+  const names = photoNames(state);
+  const local = await photoKeys().catch(() => new Set());
+  const here = names.filter((name) => hasPhoto(local, name)).length;
+  const waiting = list(KEYS.send).filter((name) => names.includes(name)).length;
+  $('sync-count').textContent = `Telemóveis ligados: ${Object.keys(state.devices).length}. Imagens neste telemóvel: ${here} de ${names.length}. Por enviar: ${waiting}.`;
+}
 
 $('sync-now').addEventListener('click', async () => {
   $('sync-now').disabled = true;
@@ -325,6 +428,7 @@ $('disconnect').addEventListener('click', () => {
   config = null;
   localStorage.removeItem(KEYS.config);
   localStorage.removeItem(KEYS.synced);
+  forgetKey().catch(console.error);
   clearTimeout(syncTimer);
   sync.error = null;
   renderSync();
@@ -366,27 +470,27 @@ async function renderCover() {
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 // Uma foto de cada vez. Se entretanto houver números por sincronizar, param e continuam a seguir.
-async function syncPhotos(current) {
+async function syncPhotos(current, cfg) {
   const waiting = () => config !== current || !isSynced();
   const local = await photoKeys();
   for (const name of photoNames(state)) {
     if (waiting()) return;
     if (!hasPhoto(local, name)) {
-      const buffer = await downloadPhoto(current, name);
+      const buffer = await downloadPhoto(cfg, name);
       if (!buffer) continue;
-      if (name.startsWith('dia-')) await addThumb(name, buffer);
+      if (!name.startsWith('capa-')) await addThumb(name, buffer);
       await putPhoto(name, buffer);
       render();
     } else if (list(KEYS.send).includes(name)) {
       const photo = await getPhoto(name);
-      await uploadPhoto(current, name, await photo.arrayBuffer());
+      await uploadPhoto(cfg, name, await photo.arrayBuffer());
       listRemove(KEYS.send, name);
       renderSync();
     }
   }
   for (const name of list(KEYS.trash)) {
     if (waiting()) return;
-    if (await deletePhoto(current, name)) {
+    if (await deletePhoto(cfg, name)) {
       await removePhoto(name);
       listRemove(KEYS.send, name);
       listRemove(KEYS.trash, name);
@@ -462,7 +566,7 @@ async function addThumb(name, buffer) {
 }
 
 function renderDayPhoto(times) {
-  const name = photoName(state, selected);
+  const name = pictureOf(selected);
   $('moment').hidden = !times || Boolean(name);
   $('moment-text').textContent = 'Falta a foto deste dia';
   $('moment-open').hidden = !name;
@@ -505,32 +609,71 @@ for (const input of [$('photo-camera'), $('photo-gallery')]) {
   });
 }
 
+/* A imagem dos dias a zero */
+
+function renderZero() {
+  const src = thumbs.get(zeroName(state));
+  $('zero-open').hidden = !src;
+  if (src) $('zero-image').src = src;
+  $('zero-pick').textContent = src ? 'Trocar a imagem' : 'Escolher imagem';
+}
+
+$('zero-pick').addEventListener('click', () => $('zero-file').click());
+$('zero-file').addEventListener('change', async () => {
+  const [file] = $('zero-file').files;
+  $('zero-file').value = '';
+  if (!file) return;
+  try {
+    const id = newId();
+    const buffer = await shrink(file, 1280);
+    await addThumb(`zero-${id}`, buffer);
+    await putPhoto(`zero-${id}`, buffer);
+    listAdd(KEYS.send, [`zero-${id}`]);
+    edit(setZero(state, id));
+    $('zero-note').textContent = 'Já aparece nos dias com Times a zero.';
+  } catch (error) {
+    console.error(error);
+    $('zero-note').textContent = 'Não consegui usar essa imagem. Experimenta outra.';
+  }
+});
+$('zero-open').addEventListener('click', async () => {
+  $('viewer-title').textContent = 'Dias a zero';
+  $('viewer-caption').textContent = '';
+  await showPicture(zeroName(state), true);
+});
+
 /* Ver em ecrã inteiro */
 
-const viewer = { key: '', url: '' };
-const photoDays = () => Object.keys(state.photos).filter((key) => photoName(state, key)).sort();
+const viewer = { key: '', name: '', url: '' };
+const photoDays = () => Object.keys(state.photos).filter(photoOf).sort();
 const caption = (key) => {
   const day = getDay(state, key);
   return `MyP ${day.myp}, Eu ${day.eu}, Times ${dayTimes(day)}`;
 };
 
+async function showPicture(name, zero) {
+  viewer.name = name;
+  $('viewer').classList.toggle('zero', zero);
+  $('viewer-actions').hidden = zero;
+  if (!$('viewer').open) $('viewer').showModal();
+  const photo = await getPhoto(name).catch(() => null);
+  if (viewer.name !== name) return;
+  if (viewer.url) URL.revokeObjectURL(viewer.url);
+  viewer.url = photo ? URL.createObjectURL(photo) : '';
+  $('viewer-image').hidden = !photo;
+  if (photo) $('viewer-image').src = viewer.url;
+  else $('viewer-caption').textContent = 'Esta foto ainda está a chegar do outro telemóvel.';
+}
+
 async function showPhoto(key) {
   viewer.key = key;
-  const name = photoName(state, key);
   const days = photoDays();
   $('viewer-title').textContent = capital(longDate.format(fromKey(key)));
   $('viewer-caption').textContent = caption(key);
   $('viewer-prev').disabled = key === days[0];
   $('viewer-next').disabled = key === days[days.length - 1];
   $('viewer-remove').textContent = 'Tirar';
-  if (!$('viewer').open) $('viewer').showModal();
-  const photo = await getPhoto(name).catch(() => null);
-  if (viewer.key !== key) return;
-  if (viewer.url) URL.revokeObjectURL(viewer.url);
-  viewer.url = photo ? URL.createObjectURL(photo) : '';
-  $('viewer-image').hidden = !photo;
-  if (photo) $('viewer-image').src = viewer.url;
-  else $('viewer-caption').textContent = 'Esta foto ainda está a chegar do outro telemóvel.';
+  await showPicture(pictureOf(key), !photoOf(key));
 }
 
 const stepPhoto = (n) => {
@@ -553,6 +696,7 @@ $('viewer-remove').addEventListener('click', () => {
 });
 $('viewer').addEventListener('close', () => {
   viewer.key = '';
+  viewer.name = '';
   $('viewer-image').removeAttribute('src');
   if (viewer.url) URL.revokeObjectURL(viewer.url);
   viewer.url = '';

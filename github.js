@@ -1,14 +1,18 @@
 // Leitura e escrita do ficheiro de dados num repositório privado do GitHub.
 import { SCHEMA, merge, parseState, serialize } from './core.js';
+import { ENCRYPTED, open, openText, seal, sealText, toBase64 } from './vault.js';
 
 const API = 'https://api.github.com';
 const FILE = 'dados.json';
 
 export class SyncError extends Error {
-  constructor(message, offline = false) {
+  // reason: 'offline', 'password' (falta ou não serve) ou 'gone' (o repositório não está acessível).
+  constructor(message, reason = '') {
     super(message);
-    this.offline = offline;
+    this.reason = reason;
   }
+
+  get offline() { return this.reason === 'offline'; }
 }
 
 async function call(cfg, path, { accept = 'application/vnd.github+json', ...options } = {}) {
@@ -24,7 +28,7 @@ async function call(cfg, path, { accept = 'application/vnd.github+json', ...opti
       },
     });
   } catch {
-    throw new SyncError('Sem ligação ao GitHub', true);
+    throw new SyncError('Sem ligação ao GitHub', 'offline');
   }
   if (res.status === 401) throw new SyncError('A chave não é válida ou expirou. Cria uma nova e volta a ligar.');
   if (res.status === 429 || (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0')) {
@@ -38,12 +42,13 @@ async function call(cfg, path, { accept = 'application/vnd.github+json', ...opti
 // O repositório tem de existir e ser privado antes de lá guardar alguma coisa.
 export async function checkRepo(cfg) {
   const res = await call(cfg, '');
-  if (!res.ok) throw new SyncError('Não encontro esse repositório. Confirma o nome e se a chave lhe dá acesso.');
+  if (!res.ok) throw new SyncError('Não encontro esse repositório. Confirma o nome e se a chave lhe dá acesso.', 'gone');
   const info = await res.json();
   if (info.private !== true) throw new SyncError('Esse repositório é público. Usa um privado para os teus dados.');
 }
 
-async function read(cfg) {
+// O ficheiro tal como está no GitHub: { sha, raw }, ou null se ainda não existe.
+export async function readFile(cfg) {
   const res = await call(cfg, `/contents/${FILE}`);
   if (res.status === 404) {
     // 404 tanto pode ser "ainda não há ficheiro" como "perdeste o acesso".
@@ -56,7 +61,29 @@ async function read(cfg) {
   try {
     raw = JSON.parse(atob(file.content.replace(/\s/g, '')));
   } catch {
-    // Fica null e o parseState recusa-o.
+    // Fica null e quem o lê recusa-o.
+  }
+  return { sha: file.sha, raw };
+}
+
+export async function unlock(cfg, raw) {
+  try {
+    return JSON.parse(await openText(cfg.key, FILE, raw));
+  } catch {
+    throw new SyncError('A palavra-passe não é a mesma do outro telemóvel.', 'password');
+  }
+}
+
+async function read(cfg) {
+  const file = await readFile(cfg);
+  if (!file) return null;
+  let { raw } = file;
+  if (raw?.schema === ENCRYPTED) {
+    if (!cfg.key || raw.salt !== cfg.salt) throw new SyncError('Escreve a palavra-passe para abrir os dados encriptados.', 'password');
+    raw = await unlock(cfg, raw);
+  } else if (cfg.key) {
+    // Nunca mistura dados legíveis com os encriptados.
+    throw new SyncError('O ficheiro no GitHub não está encriptado. Não lhe mexi.');
   }
   try {
     const state = parseState(raw);
@@ -79,7 +106,7 @@ export async function syncOnce(cfg, getLocal, setLocal) {
 
     const res = await call(cfg, `/contents/${FILE}`, {
       method: 'PUT',
-      body: JSON.stringify({ message: 'Sincronizar', content: btoa(text), ...(remote && { sha: remote.sha }) }),
+      body: JSON.stringify({ message: 'Sincronizar', content: btoa(cfg.key ? await sealText(cfg, FILE, text) : text), ...(remote && { sha: remote.sha }) }),
     });
     if (res.ok) return text;
     // 409/422: outro aparelho gravou primeiro. Lê outra vez e junta.
@@ -90,19 +117,14 @@ export async function syncOnce(cfg, getLocal, setLocal) {
 
 /* ---------- Fotos ---------- */
 
-const photoPath = (name) => `/contents/fotos/${name}.jpg`;
-
-function toBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let text = '';
-  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
-  return btoa(text);
-}
+// cfg.key existe quando o repositório está encriptado.
+const photoPath = (cfg, name) => `/contents/fotos/${name}.${cfg.key ? 'bin' : 'jpg'}`;
 
 export async function uploadPhoto(cfg, name, buffer) {
-  const body = JSON.stringify({ message: 'Sincronizar foto', content: toBase64(buffer) });
+  const data = cfg.key ? await seal(cfg.key, name, buffer) : buffer;
+  const body = JSON.stringify({ message: 'Sincronizar foto', content: toBase64(data) });
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await call(cfg, photoPath(name), { method: 'PUT', body });
+    const res = await call(cfg, photoPath(cfg, name), { method: 'PUT', body });
     // 422: já lá está um ficheiro com este nome, que só pode ser esta foto.
     if (res.ok || res.status === 422) return;
     if (res.status !== 409) throw new SyncError(`Não consegui guardar a foto (erro ${res.status}).`);
@@ -112,17 +134,23 @@ export async function uploadPhoto(cfg, name, buffer) {
 
 // null = o outro telemóvel ainda não acabou de a enviar.
 export async function downloadPhoto(cfg, name) {
-  const res = await call(cfg, photoPath(name), { accept: 'application/vnd.github.raw+json' });
+  const res = await call(cfg, photoPath(cfg, name), { accept: 'application/vnd.github.raw+json' });
   if (res.status === 404) return null;
   if (!res.ok) throw new SyncError(`Não consegui ir buscar a foto (erro ${res.status}).`);
-  return res.arrayBuffer();
+  const data = await res.arrayBuffer();
+  if (!cfg.key) return data;
+  try {
+    return await open(cfg.key, name, data);
+  } catch {
+    throw new SyncError('Uma das fotos no GitHub não está legível.');
+  }
 }
 
 // Devolve true quando a foto já não está no repositório.
 export async function deletePhoto(cfg, name) {
-  const res = await call(cfg, photoPath(name));
+  const res = await call(cfg, photoPath(cfg, name));
   if (res.status === 404) return true;
   if (!res.ok) return false;
   const { sha } = await res.json();
-  return (await call(cfg, photoPath(name), { method: 'DELETE', body: JSON.stringify({ message: 'Retirar foto', sha }) })).ok;
+  return (await call(cfg, photoPath(cfg, name), { method: 'DELETE', body: JSON.stringify({ message: 'Retirar foto', sha }) })).ok;
 }

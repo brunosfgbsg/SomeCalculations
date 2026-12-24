@@ -105,24 +105,42 @@
       </div>
 
       <div class="group">
+        <h2>Dias a zero</h2>
+        <p>Uma imagem para os dias com Times a zero, que não têm foto. Aparece nos dois telemóveis.</p>
+        <button class="mini" id="zero-open" type="button" aria-label="Ver a imagem dos dias a zero" hidden><img id="zero-image" alt=""></button>
+        <button class="action" id="zero-pick" type="button">Escolher imagem</button>
+        <input id="zero-file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+        <p class="note" id="zero-note" role="status"></p>
+      </div>
+
+      <div class="group">
         <h2>Sincronização</h2>
-        <div id="sync-off">
-          <p>Os dados já ficam guardados neste telemóvel. Para os ter também no teu repositório privado do GitHub:</p>
-          <ol>
+        <p id="sync-intro">Os dados já ficam guardados neste telemóvel. Para os ter também no GitHub, encriptados:</p>
+        <p id="protect-intro" hidden>Os números e as fotos ainda vão para o GitHub <strong>sem encriptação</strong>. Para os proteger, passam para um repositório novo, onde só se abrem com a vossa palavra-passe:</p>
+        <p id="password-intro" hidden>Este telemóvel precisa da palavra-passe para abrir os dados encriptados.</p>
+        <form id="sync-form">
+          <ol id="sync-steps">
+            <li><a id="link-repo" target="_blank" rel="noopener noreferrer">Cria o repositório privado</a>, se ainda não existir.</li>
             <li><a id="link-token" target="_blank" rel="noopener noreferrer">Cria a chave de acesso</a>. Em “Repository access” escolhe só esse repositório e em “Contents” escolhe “Read and write”.</li>
-            <li>Cola aqui a chave. Fica apenas neste telemóvel.</li>
+            <li>Preenche aqui o mesmo nos dois telemóveis.</li>
           </ol>
-          <form id="sync-form">
+          <div id="sync-where">
             <label for="repo">Repositório</label>
             <input id="repo" autocomplete="off" autocapitalize="none" spellcheck="false" required>
             <label for="token">Chave de acesso</label>
             <input id="token" type="password" autocomplete="off" placeholder="github_pat_…" required>
-            <button class="action" id="connect" type="submit">Ligar</button>
-          </form>
-        </div>
+          </div>
+          <input type="text" autocomplete="username" value="Some Calculations" readonly hidden>
+          <label for="password">Palavra-passe</label>
+          <input id="password" type="password" autocomplete="current-password" autocapitalize="none" minlength="10" required>
+          <label class="check"><input id="password-show" type="checkbox"> Mostrar</label>
+          <p class="note">Pelo menos 10 caracteres. Guarda-a num sítio seguro: se a perderem, o que está no GitHub não se recupera.</p>
+          <button class="action" id="connect" type="submit">Ligar</button>
+        </form>
         <div id="sync-on" hidden>
-          <p>Ligado a <strong id="sync-repo"></strong>.</p>
-          <button class="action" id="sync-now" type="button">Sincronizar agora</button>
+          <p>Ligado a <strong id="sync-repo"></strong><span id="sync-state"></span></p>
+          <p class="note" id="sync-count"></p>
+          <button class="action soft" id="sync-now" type="button">Sincronizar agora</button>
           <button class="quiet" id="disconnect" type="button">Desligar e apagar a chave deste telemóvel</button>
         </div>
         <p class="note" id="sync-note" role="status"></p>
@@ -150,7 +168,7 @@
     <div class="viewer-foot">
       <h2 id="viewer-title"></h2>
       <p id="viewer-caption"></p>
-      <div class="viewer-actions">
+      <div class="viewer-actions" id="viewer-actions">
         <button id="viewer-prev" type="button" aria-label="Foto anterior">‹</button>
         <button id="viewer-change" type="button">Trocar</button>
         <button id="viewer-remove" type="button">Tirar</button>

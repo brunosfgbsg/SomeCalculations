@@ -2,7 +2,7 @@
 
 Aplicação web instalável, em https://brunosfgbsg.github.io/SomeCalculations/. Sem dependências nem passo de compilação.
 
-Os registos ficam no telemóvel e, se a sincronização estiver ligada, em `dados.json` num repositório **privado** à parte. Este repositório é público: nunca guardar aqui registos nem chaves.
+Os registos e as fotos ficam no telemóvel e, se a sincronização estiver ligada, num repositório **privado** à parte, encriptados com uma palavra-passe (`vault.js`). Este repositório é público: nunca guardar aqui registos nem chaves.
 
 ## Nova versão
 

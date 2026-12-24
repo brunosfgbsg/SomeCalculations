@@ -5,6 +5,7 @@ import { addDays, buildRows, byWeekday, changeDay, changeTimes, dayTimes, foreca
 import { nextVersion } from '../scripts/bump.js';
 import { buildSheet } from '../excel.js';
 import { syncOnce } from '../github.js';
+import { deriveKey, newLock, open, seal } from '../vault.js';
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 
@@ -169,6 +170,44 @@ test('cada dia tem uma foto, e a mais recente ganha', () => {
   const old = { ...changeDay(b, d2, 'myp', 1, 50), photos: {} };
   assert.deepEqual(photoNames(merge(old, b)), ['dia-cc', 'dia-bb']);
   assert.deepEqual(parseState({ schema: 2, days: {}, photos: { [d1]: { value: '../x', t: 1 } } }).photos, {});
+});
+
+test('com palavra-passe, no GitHub só fica texto encriptado', async () => {
+  let file = null;
+  let sha = 0;
+  const reply = (status, body) => new Response(JSON.stringify(body), { status });
+  globalThis.fetch = async (url, { method = 'GET', body } = {}) => {
+    if (!url.includes('/contents/')) return reply(200, { private: true });
+    if (method === 'GET') return file ? reply(200, { sha: String(sha), content: btoa(file) }) : reply(404, {});
+    file = atob(JSON.parse(body).content);
+    sha++;
+    return reply(200, {});
+  };
+  const lock = { ...newLock(), iterations: 1000 };
+  const cfg = { repo: 'a/b', token: 'x', ...lock, key: await deriveKey('  uma frase longa ', lock) };
+  let a = changeDay(emptyState(), '2026-12-23', 'myp', 2, 5);
+  await syncOnce(cfg, () => a, (s) => { a = s; });
+  assert.ok(!file.includes('myp') && !file.includes('2026-12-23'));
+  assert.equal(JSON.parse(file).schema, 3);
+  const before = file;
+  let b = changeDay(emptyState(), '2026-12-22', 'eu', 1, 6);
+  const again = { ...cfg, key: await deriveKey('uma frase longa', lock) };
+  await syncOnce(again, () => b, (s) => { b = s; });
+  await syncOnce(cfg, () => a, (s) => { a = s; });
+  assert.equal(serialize(a), serialize(b));
+  assert.notEqual(file, before);
+
+  const saved = file;
+  const wrong = { ...cfg, key: await deriveKey('outra frase longa', lock) };
+  await assert.rejects(syncOnce(wrong, () => a, () => {}), /palavra-passe/);
+  await assert.rejects(syncOnce({ repo: 'a/b', token: 'x' }, () => a, () => {}), /palavra-passe/);
+  assert.equal(file, saved);
+  file = serialize(a);
+  await assert.rejects(syncOnce(cfg, () => a, () => {}), /não está encriptado/);
+
+  const photo = await seal(cfg.key, 'dia-a', new Uint8Array([1, 2, 3]));
+  assert.deepEqual([...new Uint8Array(await open(cfg.key, 'dia-a', photo))], [1, 2, 3]);
+  await assert.rejects(open(cfg.key, 'dia-b', photo));
 });
 
 test('versões', () => {
