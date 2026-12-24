@@ -15,7 +15,7 @@ export class SyncError extends Error {
   get offline() { return this.reason === 'offline'; }
 }
 
-async function call(cfg, path, { accept = 'application/vnd.github+json', ...options } = {}) {
+async function call(cfg, path, { accept = 'application/vnd.github+json', etag, ...options } = {}) {
   let res;
   try {
     res = await fetch(`${API}/repos/${cfg.repo}${path}`, {
@@ -25,6 +25,7 @@ async function call(cfg, path, { accept = 'application/vnd.github+json', ...opti
         Accept: accept,
         Authorization: `Bearer ${cfg.token}`,
         'X-GitHub-Api-Version': '2022-11-28',
+        ...(etag && { 'If-None-Match': etag }),
       },
     });
   } catch {
@@ -47,9 +48,15 @@ export async function checkRepo(cfg) {
   if (info.private !== true) throw new SyncError('Esse repositório é público. Usa um privado para os teus dados.');
 }
 
+// A última resposta, para o GitHub só reenviar o ficheiro quando ele muda.
+let last = null;
+
 // O ficheiro tal como está no GitHub: { sha, raw }, ou null se ainda não existe.
 export async function readFile(cfg) {
-  const res = await call(cfg, `/contents/${FILE}`);
+  const known = last?.repo === cfg.repo && last.token === cfg.token ? last : null;
+  const res = await call(cfg, `/contents/${FILE}`, { etag: known?.etag });
+  if (res.status === 304 && known) return known.file;
+  last = null;
   if (res.status === 404) {
     // 404 tanto pode ser "ainda não há ficheiro" como "perdeste o acesso".
     await checkRepo(cfg);
@@ -63,7 +70,10 @@ export async function readFile(cfg) {
   } catch {
     // Fica null e quem o lê recusa-o.
   }
-  return { sha: file.sha, raw };
+  const found = { sha: file.sha, raw };
+  const etag = res.headers.get('etag');
+  if (etag) last = { repo: cfg.repo, token: cfg.token, etag, file: found };
+  return found;
 }
 
 export async function unlock(cfg, raw) {

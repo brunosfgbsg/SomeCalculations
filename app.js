@@ -1,9 +1,10 @@
 import {
-  addDays, addDevice, autoTimes, buildRows, changeDay, changeTimes, dayTimes, emptyState, firstDay, fromKey, getDay, isDateKey,
+  addDays, addDevice, addPast, autoTimes, buildRows, changeDay, changeTimes, dayTimes, emptyState, firstDay, fromKey, getDay, isDateKey,
   periods, photoName, photoNames, serialize, setCover, setPhoto, setStart, setZero, summarize, toKey, upgradeLocal, zeroName,
 } from './core.js';
 import { renderDashboard } from './charts.js';
 import { buildWorkbook } from './excel.js';
+import { readWorkbook } from './importar.js';
 import {
   SyncError, checkRepo, deletePhoto, downloadPhoto, readFile, syncOnce, unlock, uploadPhoto,
 } from './github.js';
@@ -786,7 +787,7 @@ $('export-excel').addEventListener('click', async () => {
   const note = $('export-note');
   $('export-excel').disabled = true;
   try {
-    const blob = buildWorkbook(buildRows(state, today));
+    const blob = buildWorkbook(periods(state, today).reverse().map((p) => ({ name: p.id === 'atual' ? 'Registos' : p.name, rows: buildRows(state, today, p) })));
     note.textContent = await saveFile(new File([blob], `Some Calculations ${today}.xlsx`, { type: blob.type }));
   } catch (error) {
     console.error(error);
@@ -794,6 +795,69 @@ $('export-excel').addEventListener('click', async () => {
   } finally {
     $('export-excel').disabled = false;
   }
+});
+
+/* ---------- Anos anteriores ---------- */
+
+let imported = null;
+
+function closeImport(note = '') {
+  imported = null;
+  $('import-review').hidden = true;
+  $('import-pick').hidden = false;
+  $('import-note').textContent = note;
+}
+
+$('import-pick').addEventListener('click', () => $('import-file').click());
+$('import-file').addEventListener('change', async () => {
+  const [file] = $('import-file').files;
+  $('import-file').value = '';
+  if (!file) return;
+  $('import-pick').disabled = true;
+  $('import-note').textContent = 'A ler o ficheiro…';
+  try {
+    const list = await readWorkbook(await file.arrayBuffer());
+    const { added, kept, recent } = addPast(state, list);
+    const days = (n) => (n === 1 ? '1 dia' : `${n} dias`);
+    const notes = [
+      kept && `${days(kept)} com registo na app ${kept === 1 ? 'fica como está' : 'ficam como estão'}.`,
+      recent && `${days(recent)} do período atual ${recent === 1 ? 'fica' : 'ficam'} de fora.`,
+    ].filter(Boolean).join(' ');
+    if (!added.length) {
+      closeImport(`Não há nada novo para guardar. ${notes}`);
+      return;
+    }
+    imported = list;
+    const fresh = new Set(added);
+    const years = new Map();
+    for (const row of list) {
+      if (!fresh.has(row.key)) continue;
+      const id = row.key.slice(0, 4);
+      if (!years.has(id)) years.set(id, []);
+      years.get(id).push({ ...row, total: row.myp + row.eu, times: dayTimes(row) });
+    }
+    const sum = (rows, field) => rows.reduce((n, r) => n + r[field], 0);
+    $('import-years').replaceChildren(...[...years].map(([id, rows]) => el('tr', {},
+      el('th', { scope: 'row', textContent: id }),
+      ...['myp', 'eu', 'total', 'times'].map((field) => el('td', { textContent: sum(rows, field) })))));
+    $('import-review').hidden = false;
+    $('import-pick').hidden = true;
+    $('import-note').textContent = `Confirma os totais antes de guardar. ${notes}`;
+  } catch (error) {
+    closeImport(error.message);
+  } finally {
+    $('import-pick').disabled = false;
+  }
+});
+$('import-cancel').addEventListener('click', () => closeImport());
+$('import-save').addEventListener('click', () => {
+  if (!imported) return;
+  // Volta a juntar aqui, porque a sincronização pode ter trazido registos entretanto.
+  const { state: next, added } = addPast(state, imported);
+  edit(next);
+  closeImport(!added.length || state === next
+    ? 'Guardado. Os anos já aparecem no Dashboard e no Histórico.'
+    : 'Não consegui guardar: o telemóvel não tem espaço.');
 });
 
 /* ---------- Atualizações ---------- */

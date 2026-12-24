@@ -201,7 +201,7 @@ function daysPanel(rows, width) {
 function monthsPanel(rows, width) {
   const list = byMonth(rows);
   return barsPanel('Mês a mês', 'Trips em cada mês.', list, Math.max(6, list.length), width,
-    (m) => [monthShort.format(fromKey(`${m.key}-01`))[0].toUpperCase(), m.key.slice(2, 4)],
+    (m) => [monthShort.format(fromKey(`${m.key}-01`))[0].toUpperCase(), ''],
     (m) => monthYear.format(fromKey(`${m.key}-01`)));
 }
 

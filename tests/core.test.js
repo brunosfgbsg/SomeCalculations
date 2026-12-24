@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { addDays, buildRows, byMonth, byWeekday, changeDay, changeTimes, dayTimes, forecast, emptyState, merge, parseState, periods, photoNames, records, serialize, setCover, setPhoto, setStart, summarize, upgradeLocal } from '../core.js';
+import { addDays, addPast, buildRows, byMonth, byWeekday, changeDay, changeTimes, dayTimes, forecast, emptyState, merge, parseState, periods, photoNames, records, serialize, setCover, setPhoto, setStart, summarize, upgradeLocal } from '../core.js';
 import { nextVersion } from '../scripts/bump.js';
-import { buildSheet } from '../excel.js';
+import { buildSheet, buildWorkbook } from '../excel.js';
+import { readWorkbook } from '../importar.js';
 import { syncOnce } from '../github.js';
 import { deriveKey, newLock, open, seal } from '../vault.js';
 
@@ -32,7 +33,7 @@ test('nunca desce abaixo de zero e os registos anteriores ao início passam para
   assert.equal(changeDay(emptyState(), '2026-12-22', 'eu', -1).days['2026-12-22'], undefined);
   const moved = setStart(s, '2026-12-24');
   assert.equal(buildRows(moved, '2026-12-25').length, 2);
-  assert.deepEqual(periods(moved, '2026-12-25').map((p) => p.start), ['2026-12-22', '2026-12-24']);
+  assert.deepEqual(periods(moved, '2026-12-25').map((p) => p.start), ['2026-01-01', '2026-12-24']);
 });
 
 test('os anos anteriores ficam separados e não mexem no atual', () => {
@@ -40,18 +41,35 @@ test('os anos anteriores ficam separados e não mexem no atual', () => {
   const before = buildRows(s, '2027-01-05');
   s = changeDay(s, '2026-12-21', 'myp', 3);
   s = changeDay(s, '2025-12-22', 'eu', 1);
+  s = changeDay(s, '2025-03-01', 'myp', 1);
   s = changeDay(s, '2024-02-01', 'eu', 4);
   const all = periods(s, '2027-01-05');
-  // 2025 não tem registos, por isso não aparece.
+  // 2023 não tem registos, por isso não aparece. 2026 acaba na véspera do período atual.
   assert.deepEqual(all.map((p) => [p.id, p.start, p.end]), [
-    ['2024', '2024-02-01', '2024-12-21'], ['2026', '2025-12-22', '2026-12-21'], ['atual', '2026-12-22', '2027-01-05'],
+    ['2024', '2024-01-01', '2024-12-31'], ['2025', '2025-01-01', '2025-12-31'], ['2026', '2026-01-01', '2026-12-21'], ['atual', '2026-12-22', '2027-01-05'],
   ]);
   assert.deepEqual(buildRows(s, '2027-01-05'), before);
   assert.deepEqual(forecast(buildRows(s, '2027-01-05')), forecast(before));
   const rows = buildRows(s, '2027-01-05', all[1]);
-  assert.deepEqual([rows.length, rows.at(-1).totMyp, rows.at(-1).totEu], [365, 3, 1]);
-  assert.equal(byMonth(rows).length, 13);
-  assert.equal(byMonth(rows).reduce((n, m) => n + m.total, 0), 4);
+  assert.deepEqual([rows.length, rows.at(-1).totMyp, rows.at(-1).totEu], [365, 1, 1]);
+  assert.equal(byMonth(rows).length, 12);
+  assert.equal(byMonth(rows).reduce((n, m) => n + m.total, 0), 2);
+});
+
+test('importar um Excel junta os anos antigos sem mexer no que já existe', async () => {
+  const source = changeTimes(changeDay(changeDay(emptyState(), '2016-01-02', 'myp', 2), '2017-05-01', 'eu', 1), '2017-05-01', 1);
+  const old = changeDay(source, '2026-12-23', 'eu', 5);
+  const sheets = periods(old, '2026-12-24').map((p) => ({ name: p.name, rows: buildRows(old, '2026-12-24', p) }));
+  const list = await readWorkbook(await buildWorkbook(sheets).arrayBuffer());
+  assert.equal(list.length, 366 + 365 + 3);
+  const mine = changeDay(changeDay(emptyState(), '2016-01-02', 'myp', 1), '2026-12-22', 'eu', 1);
+  const { state, added, kept, recent } = addPast(mine, list, 9);
+  assert.deepEqual([added, kept, recent], [['2017-05-01'], 1, 1]);
+  assert.equal(dayTimes(state.days['2017-05-01']), 2);
+  assert.equal(state.days['2016-01-02'].myp, 1);
+  assert.equal(state.days['2026-12-23'], undefined);
+  assert.equal(addPast(state, list).state, state);
+  await assert.rejects(readWorkbook(new ArrayBuffer(40)), /Excel/);
 });
 
 test('a junção fica com o mais recente de cada dia, em qualquer ordem', () => {

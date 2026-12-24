@@ -159,6 +159,27 @@ export function changeTimes(state, key, delta, now = Date.now()) {
   return { ...state, days: { ...state.days, [key]: next } };
 }
 
+// Junta registos antigos, só de dias anteriores ao período atual. Um dia que já tenha registo na app fica como está.
+// Devolve o novo estado e os dias que entraram, os que já cá estavam e os que são do período atual.
+export function addPast(state, list, now = Date.now()) {
+  const days = { ...state.days };
+  const added = [];
+  let kept = 0;
+  let recent = 0;
+  for (const { key, myp, eu, times } of list) {
+    const auto = autoTimes({ myp, eu });
+    if (!auto && !times) continue;
+    if (key >= state.start.value) recent++;
+    else if (days[key]) kept++;
+    else {
+      const more = times > auto;
+      days[key] = { myp, eu, tMyp: now, tEu: now, times: more ? times : 0, tTimes: more ? now : 0 };
+      added.push(key);
+    }
+  }
+  return { state: added.length ? { ...state, days } : state, added, kept, recent };
+}
+
 export const setStart = (state, value, now = Date.now()) =>
   ({ ...state, start: { value, t: Math.max(now, state.start.t + 1) } });
 
@@ -189,26 +210,17 @@ const usedDays = (state) => Object.keys(state.days).filter((k) => dayTimes(state
 // O registo mais antigo que se pode abrir, mesmo que seja de um ano anterior.
 export const firstDay = (state, today) => [state.start.value, today, ...usedDays(state).slice(0, 1)].sort()[0];
 
-const yearsBefore = (key, n) => {
-  const d = fromKey(key);
-  d.setFullYear(d.getFullYear() - n);
-  return toKey(d);
-};
-
-// O período atual começa no primeiro dia escolhido; o que é anterior divide-se em anos, contados desse dia para trás.
-// Cada ano tem o nome do ano civil em que acaba. O mais antigo começa no seu primeiro registo.
+// O período atual começa no primeiro dia escolhido. O que é anterior divide-se em anos civis completos.
 export function periods(state, today) {
   const start = state.start.value < today ? state.start.value : today;
-  const list = [{ id: 'atual', name: 'Atual', start, end: today }];
-  const used = usedDays(state).filter((k) => k < start);
-  for (let n = 1, end = addDays(start, -1); used.length && end >= used[0]; n++) {
-    const from = yearsBefore(start, n);
-    if (used.some((k) => k >= from && k <= end)) {
-      list.unshift({ id: end.slice(0, 4), name: end.slice(0, 4), start: from < used[0] ? used[0] : from, end });
-    }
-    end = addDays(from, -1);
-  }
-  return list;
+  const years = new Set(usedDays(state).filter((k) => k < start).map((k) => k.slice(0, 4)));
+  return [
+    ...[...years].map((year) => {
+      const last = `${year}-12-31`;
+      return { id: year, name: year, start: `${year}-01-01`, end: last < start ? last : addDays(start, -1) };
+    }),
+    { id: 'atual', name: 'Atual', start, end: today },
+  ];
 }
 
 // As mesmas colunas do Excel, para os dias de um período. Sem período, é o atual.

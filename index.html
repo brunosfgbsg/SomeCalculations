@@ -150,9 +150,25 @@
 
       <div class="group">
         <h2>Excel</h2>
-        <p>Um ficheiro com os registos até hoje, nas mesmas colunas e com as mesmas fórmulas do teu Excel.</p>
+        <p>Um ficheiro com os registos até hoje, nas mesmas colunas e com as mesmas fórmulas do teu Excel. Cada ano tem a sua folha.</p>
         <button class="action" id="export-excel" type="button">Exportar para Excel</button>
         <p class="note" id="export-note" role="status"></p>
+      </div>
+
+      <div class="group">
+        <h2>Anos anteriores</h2>
+        <p>Traz registos antigos de um Excel com as colunas DiaMês, MyP, Eu e NºTimes. Basta fazê-lo num dos telemóveis.</p>
+        <button class="action" id="import-pick" type="button">Escolher o Excel</button>
+        <input id="import-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+        <div id="import-review" hidden>
+          <table>
+            <thead><tr><th scope="col">Ano</th><th scope="col">MyP</th><th scope="col">Eu</th><th scope="col">Total</th><th scope="col">Times</th></tr></thead>
+            <tbody id="import-years"></tbody>
+          </table>
+          <button class="action" id="import-save" type="button">Guardar</button>
+          <button class="quiet" id="import-cancel" type="button">Cancelar</button>
+        </div>
+        <p class="note" id="import-note" role="status"></p>
       </div>
 
       <div class="group">
