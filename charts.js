@@ -299,7 +299,7 @@ function calendarPanel(rows, thumbOf) {
       const thumb = thumbOf(k);
       if (thumb) {
         cell.classList.add('photo');
-        cell.prepend(h('img', { src: thumb, alt: '' }));
+        cell.prepend(h('i', {}, thumb));
       }
       cell.dataset.day = k;
       cells.push(cell);
@@ -333,7 +333,7 @@ function recordsPanel(rows, closed) {
 const memoryPanel = () => h('section', { className: 'panel memory', id: 'memory', hidden: true },
   h('h2', { textContent: 'Memória' }),
   h('button', { type: 'button', className: 'memory-open', id: 'memory-open' },
-    h('img', { id: 'memory-image', alt: '' }),
+    h('i', {}, h('img', { id: 'memory-image', alt: '' })),
     h('span', {}, h('b', { id: 'memory-title' }), h('small', { id: 'memory-caption' }))),
   h('button', { type: 'button', className: 'quiet', id: 'memory-other', textContent: 'Outra memória' }));
 

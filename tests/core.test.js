@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { addDays, addPast, buildRows, byMonth, byWeekday, changeDay, changeTimes, dayTimes, forecast, emptyState, merge, parseState, periods, photoNames, records, serialize, setCover, setPhoto, setStart, summarize, upgradeLocal } from '../core.js';
+import { addDays, addPast, buildRows, byMonth, byWeekday, changeDay, changeTimes, dayTimes, forecast, emptyState, merge, parseState, periods, photoNames, records, serialize, setCover, setFraming, setPhoto, setStart, summarize, upgradeLocal } from '../core.js';
 import { nextVersion } from '../scripts/bump.js';
 import { buildSheet, buildWorkbook } from '../excel.js';
 import { readWorkbook } from '../importar.js';
-import { adapt } from '../photos.js';
+import { adapt, reframe } from '../photos.js';
 import { syncOnce } from '../github.js';
 import { deriveKey, newLock, open, seal } from '../vault.js';
 
@@ -277,4 +277,26 @@ test('a capa adapta-se a ecrãs largos e ao alto sem mudar nos telemóveis', () 
   const tall = adapt(cover, { w: 437, h: 575, ...photo });
   assert.equal(tall.zoom, 1);
   assert.ok(tall.x > .4 && tall.x < .55);
+});
+
+test('o enquadramento da foto do dia sincroniza e resiste a uma versão que não o conhece', () => {
+  const base = setPhoto(changeDay(emptyState(), '2026-12-22', 'eu', 1, 1), '2026-12-22', 'abc', 10);
+  const a = setFraming(base, '2026-12-22', { x: .5, y: .9, zoom: .8 }, 20);
+  assert.deepEqual(merge(base, a).photos, a.photos);
+  assert.equal(serialize(parseState(JSON.parse(serialize(a)))), serialize(a));
+  assert.ok(!serialize(base).includes('zoom'));
+  const stripped = structuredClone(a);
+  stripped.photos['2026-12-22'] = { value: 'abc', t: 20 };
+  assert.equal(serialize(merge(stripped, a)), serialize(merge(a, stripped)));
+  assert.deepEqual(merge(stripped, a).photos, a.photos);
+  assert.deepEqual(setPhoto(a, '2026-12-22', 'novo', 30).photos['2026-12-22'], { value: 'novo', t: 30 });
+});
+
+test('arrastar e aproximar nunca foge da moldura', () => {
+  const start = { x: .5, y: .5, zoom: 1 };
+  // Foto ao alto, 3:4: arrastar para cima mostra o fundo; de lado não há nada por mostrar.
+  assert.deepEqual(reframe(start, .75, 1, .5, -9), { x: .5, y: 1, zoom: 1 });
+  assert.deepEqual(reframe(start, .75, 0), { x: .5, y: .5, zoom: .75 });
+  const near = reframe(reframe(start, .75, 2), .75, 1);
+  assert.ok(Math.abs(near.y - .5) < 1e-9);
 });

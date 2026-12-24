@@ -59,14 +59,15 @@ export const loadKey = async () => done((await table(KEYS, 'readonly')).get('atu
 export const saveKey = async (key) => done((await table(KEYS, 'readwrite')).put(key, 'atual'));
 export const forgetKey = async () => done((await table(KEYS, 'readwrite')).delete('atual'));
 
-// As miniaturas são pequenas, por isso carregam-se todas de uma vez.
-export async function putThumb(name, buffer) {
-  await done((await table(THUMBS, 'readwrite')).put(buffer, name));
+// As miniaturas são pequenas, por isso carregam-se todas de uma vez. Cada uma é a foto inteira: { buffer, ratio }.
+// Até à v0.1.3 eram só o buffer de um quadrado já cortado, que vem aqui com ratio 0 para se voltar a fazer.
+export async function putThumb(name, thumb) {
+  await done((await table(THUMBS, 'readwrite')).put(thumb, name));
 }
 export async function allThumbs() {
   const names = await done((await table(THUMBS, 'readonly')).getAllKeys());
-  const buffers = await done((await table(THUMBS, 'readonly')).getAll());
-  return names.map((name, i) => [name, asBlob(buffers[i])]);
+  const saved = await done((await table(THUMBS, 'readonly')).getAll());
+  return names.map((name, i) => [name, { blob: asBlob(saved[i].buffer ?? saved[i]), ratio: saved[i].ratio ?? 0 }]);
 }
 
 async function redraw(blob, size) {
@@ -85,22 +86,52 @@ async function redraw(blob, size) {
     // Um PNG transparente ficaria preto em JPEG.
     context.fillStyle = '#fff';
     context.fillRect(0, 0, box.width, box.height);
-    // Preenche a caixa e corta o que sobra, ao centro.
-    const scale = Math.max(box.width / w, box.height / h);
-    context.drawImage(image, (box.width - w * scale) / 2, (box.height - h * scale) / 2, w * scale, h * scale);
+    context.drawImage(image, 0, 0, box.width, box.height);
     const out = await new Promise((resolve) => { canvas.toBlob(resolve, 'image/jpeg', .82); });
-    return await out.arrayBuffer();
+    return { buffer: await out.arrayBuffer(), ratio: w / h };
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
 // Redesenhar a foto deixa de fora tudo o que vinha escondido no ficheiro, incluindo o local onde foi tirada.
-export const shrink = (file, side) => redraw(file, (w, h) => {
-  const scale = Math.min(1, side / Math.max(w, h));
-  return { width: Math.round(w * scale), height: Math.round(h * scale) };
-});
-export const thumbnail = (buffer) => redraw(asBlob(buffer), () => ({ width: THUMB_SIDE, height: THUMB_SIDE }));
+const scaled = (w, h, scale) => ({ width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) });
+export const shrink = async (file, side) => (await redraw(file, (w, h) => scaled(w, h, Math.min(1, side / Math.max(w, h))))).buffer;
+export const thumbnail = (buffer) => redraw(asBlob(buffer), (w, h) =>
+  scaled(w, h, Math.min(THUMB_SIDE / Math.min(w, h), (THUMB_SIDE * 3) / Math.max(w, h))));
+
+/* Fotos do dia, numa moldura quadrada. zoom 1 enche a moldura; menos do que isso mostra mais foto, com margens. */
+
+// Tamanho da foto, com o lado da moldura a valer 1.
+const spread = (ratio, zoom) => ({ w: Math.max(1, ratio) * zoom, h: Math.max(1, 1 / ratio) * zoom });
+// O zoom que mostra a foto inteira.
+export const wholeZoom = (ratio) => Math.min(ratio, 1 / ratio);
+
+export function place(image, { x, y, zoom }, ratio) {
+  const { w, h } = spread(ratio || 1, zoom);
+  Object.assign(image.style, {
+    position: 'absolute',
+    maxWidth: 'none',
+    width: `${w * 100}%`,
+    height: `${h * 100}%`,
+    left: `${x * (1 - w) * 100}%`,
+    top: `${y * (1 - h) * 100}%`,
+  });
+}
+
+// Novo enquadramento: aproxima à volta do centro da moldura e desloca dx, dy (em lados da moldura).
+export function reframe({ x, y, zoom }, ratio, next, dx = 0, dy = 0) {
+  const to = Math.min(4, Math.max(wholeZoom(ratio), next));
+  const a = spread(ratio, zoom);
+  const b = spread(ratio, to);
+  const move = (at, before, after, delta) => {
+    // Sem nada por mostrar deste lado, a foto fica ao centro.
+    if (after - 1 < 1e-4) return .5;
+    const center = (at * (before - 1) + .5) / before;
+    return Math.min(1, Math.max(0, (center * after - .5 - delta) / (after - 1)));
+  };
+  return { x: move(x, a.w, b.w, dx), y: move(y, a.h, b.h, dy), zoom: to };
+}
 
 // x e y vão de 0 a 1 (margem a margem). Com a mesma origem no zoom, a foto nunca deixa espaço vazio.
 export function frame(image, { x, y, zoom }) {
@@ -110,7 +141,6 @@ export function frame(image, { x, y, zoom }) {
   image.style.transform = `scale(${zoom})`;
 }
 
-// Nova posição depois de arrastar a foto dx, dy píxeis dentro da moldura.
 // O enquadramento é escolhido numa moldura com a forma da capa de um telemóvel fechado. Noutras formas adapta-se:
 // numa capa muito larga guarda a parte de cima do que se escolheu, onde costumam estar as caras;
 // numa capa ao alto mostra a altura toda da foto, à volta do centro escolhido.
@@ -133,6 +163,7 @@ export function adapt({ x, y, zoom }, { w, h, nw, nh }) {
   };
 }
 
+// Nova posição depois de arrastar a capa dx, dy píxeis dentro da moldura.
 export function drag(image, { x, y, zoom }, dx, dy) {
   const { clientWidth: w, clientHeight: h, naturalWidth, naturalHeight } = image;
   const scale = Math.max(w / naturalWidth, h / naturalHeight) * zoom;

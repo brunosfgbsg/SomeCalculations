@@ -1,6 +1,6 @@
 import {
-  addDays, addDevice, addPast, autoTimes, buildRows, changeDay, changeTimes, dayTimes, emptyState, firstDay, fromKey, getDay, isDateKey,
-  periods, photoName, photoNames, serialize, setCover, setPhoto, setStart, setZero, summarize, toKey, upgradeLocal, zeroName,
+  addDays, addDevice, addPast, autoTimes, buildRows, changeDay, changeTimes, dayTimes, emptyState, firstDay, fromKey, getDay, getFraming, isDateKey,
+  periods, photoName, photoNames, serialize, setCover, setFraming, setPhoto, setStart, setZero, summarize, toKey, upgradeLocal, zeroName,
 } from './core.js';
 import { renderDashboard } from './charts.js';
 import { buildWorkbook } from './excel.js';
@@ -9,7 +9,7 @@ import {
   SyncError, checkRepo, deletePhoto, downloadPhoto, readFile, syncOnce, unlock, uploadPhoto,
 } from './github.js';
 import {
-  adapt, allThumbs, drag, forgetKey, frame, getPhoto, hasPhoto, loadKey, photoKeys, putPhoto, putThumb, removePhoto, saveKey, shrink, thumbnail,
+  adapt, allThumbs, drag, forgetKey, frame, getPhoto, hasPhoto, loadKey, photoKeys, place, putPhoto, putThumb, reframe, removePhoto, saveKey, shrink, thumbnail, wholeZoom,
 } from './photos.js';
 import { ENCRYPTED, deriveKey, newLock } from './vault.js';
 import { VERSION } from './version.js';
@@ -139,6 +139,16 @@ function renderDay(summary) {
 const photoOf = (key) => (dayTimes(getDay(state, key)) ? photoName(state, key) : '');
 const pictureOf = (key) => (dayTimes(getDay(state, key)) ? photoName(state, key) : zeroName(state));
 
+// Miniatura já enquadrada. A imagem dos dias a zero não tem enquadramento próprio.
+const CENTERED = { x: .5, y: .5, zoom: 1 };
+function framed(image, key) {
+  const { src, ratio } = thumbs.get(pictureOf(key));
+  if (image.getAttribute('src') !== src) image.src = src;
+  place(image, photoOf(key) ? getFraming(state, key) : CENTERED, ratio);
+  return image;
+}
+const thumbImage = (key) => (thumbs.has(pictureOf(key)) ? framed(el('img', { alt: '' }), key) : null);
+
 // Miniatura que abre a foto, ou um + que leva ao dia a que ela falta.
 function photoButton(row, closed) {
   const name = pictureOf(row.key);
@@ -148,7 +158,8 @@ function photoButton(row, closed) {
   button.setAttribute('aria-label', name ? `Ver a imagem de ${label}` : `Juntar a foto de ${label}`);
   if (name) {
     button.dataset.photo = row.key;
-    if (thumbs.has(name)) button.append(el('img', { src: thumbs.get(name), alt: '' }));
+    const image = thumbImage(row.key);
+    if (image) button.append(image);
   } else button.dataset.day = row.key;
   return button;
 }
@@ -242,7 +253,7 @@ function renderSync() {
 
 // Os gráficos precisam da largura real, por isso só se desenham à vista.
 function drawDashboard() {
-  if (!$('view-dashboard').hidden) renderDashboard($('dashboard'), buildRows(state, today, shownPeriod()), shownPeriod().id !== 'atual', (key) => thumbs.get(photoOf(key)) ?? '');
+  if (!$('view-dashboard').hidden) renderDashboard($('dashboard'), buildRows(state, today, shownPeriod()), shownPeriod().id !== 'atual', (key) => (photoOf(key) ? thumbImage(key) : null));
   if (!$('view-dashboard').hidden) renderMemory();
 }
 
@@ -608,12 +619,13 @@ main.addEventListener('scroll', () => { $('cover').style.transform = `translateY
 
 /* ---------- Uma foto por dia ---------- */
 
-const thumbs = new Map(); // nome da foto → endereço da miniatura
+const thumbs = new Map(); // nome da foto → { src, ratio } da miniatura
+const keepThumb = (name, blob, ratio) => thumbs.set(name, { src: URL.createObjectURL(blob), ratio });
 
 async function addThumb(name, buffer) {
-  const small = await thumbnail(buffer);
-  await putThumb(name, small);
-  thumbs.set(name, URL.createObjectURL(new Blob([small], { type: 'image/jpeg' })));
+  const thumb = await thumbnail(buffer);
+  await putThumb(name, thumb);
+  keepThumb(name, new Blob([thumb.buffer], { type: 'image/jpeg' }), thumb.ratio);
 }
 
 function renderDayPhoto(times) {
@@ -624,7 +636,7 @@ function renderDayPhoto(times) {
   $('moment-open').dataset.photo = selected;
   const image = $('moment-image');
   image.hidden = !thumbs.has(name);
-  if (thumbs.has(name)) image.src = thumbs.get(name);
+  if (thumbs.has(name)) framed(image, selected);
 }
 
 let photoDay = ''; // o dia a que se está a juntar a foto
@@ -652,7 +664,8 @@ for (const input of [$('photo-camera'), $('photo-gallery')]) {
       listAdd(KEYS.send, [name]);
       edit(setPhoto(state, key, id));
       $('announce').textContent = 'Foto guardada.';
-      if ($('viewer').open) showPhoto(key);
+      if ($('viewer').open) $('viewer').close();
+      await openFramer(key);
     } catch (error) {
       console.error(error);
       note.textContent = 'Não consegui usar essa foto. Tenta outra.';
@@ -663,10 +676,13 @@ for (const input of [$('photo-camera'), $('photo-gallery')]) {
 /* A imagem dos dias a zero */
 
 function renderZero() {
-  const src = thumbs.get(zeroName(state));
-  $('zero-open').hidden = !src;
-  if (src) $('zero-image').src = src;
-  $('zero-pick').textContent = src ? 'Trocar a imagem' : 'Escolher imagem';
+  const thumb = thumbs.get(zeroName(state));
+  $('zero-open').hidden = !thumb;
+  if (thumb) {
+    $('zero-image').src = thumb.src;
+    place($('zero-image'), CENTERED, thumb.ratio);
+  }
+  $('zero-pick').textContent = thumb ? 'Trocar a imagem' : 'Escolher imagem';
 }
 
 $('zero-pick').addEventListener('click', () => $('zero-file').click());
@@ -712,6 +728,7 @@ async function showPicture(name, zero) {
   if (viewer.url) URL.revokeObjectURL(viewer.url);
   viewer.url = photo ? URL.createObjectURL(photo) : '';
   $('viewer-image').hidden = !photo;
+  $('viewer-adjust').hidden = !photo || zero || isLocked(viewer.key);
   if (photo) $('viewer-image').src = viewer.url;
   else $('viewer-caption').textContent = 'Esta foto ainda está a chegar do outro telemóvel.';
 }
@@ -755,6 +772,71 @@ $('viewer').addEventListener('close', () => {
   viewer.url = '';
 });
 
+/* Ajustar a foto do dia na moldura */
+
+const framer = { key: '', name: '', url: '', ratio: 1, at: null };
+const touches = new Map(); // dedos pousados na foto
+
+function showFraming(at) {
+  framer.at = at;
+  place($('framer-image'), at, framer.ratio);
+  $('framer-zoom').value = at.zoom;
+}
+
+async function openFramer(key) {
+  const name = photoName(state, key);
+  const photo = await getPhoto(name);
+  if (!photo || !thumbs.has(name)) return;
+  const { ratio } = thumbs.get(name);
+  Object.assign(framer, { key, name, ratio, url: URL.createObjectURL(photo) });
+  $('framer-image').src = framer.url;
+  $('framer-zoom').min = wholeZoom(ratio);
+  $('framer-zoom').max = 4;
+  showFraming(getFraming(state, key));
+  $('framer').showModal();
+}
+
+$('viewer-adjust').addEventListener('click', () => {
+  const { key } = viewer;
+  $('viewer').close();
+  openFramer(key);
+});
+$('framer-zoom').addEventListener('input', () => showFraming(reframe(framer.at, framer.ratio, Number($('framer-zoom').value))));
+$('framer-cancel').addEventListener('click', () => $('framer').close());
+$('framer-save').addEventListener('click', () => {
+  // Entretanto o outro telemóvel pode ter trocado ou tirado a foto.
+  if (photoName(state, framer.key) === framer.name) edit(setFraming(state, framer.key, framer.at));
+  $('framer').close();
+});
+$('framer').addEventListener('close', () => {
+  touches.clear();
+  $('framer-image').removeAttribute('src');
+  URL.revokeObjectURL(framer.url);
+});
+
+// Um dedo arrasta; dois também aproximam e afastam.
+const gesture = () => {
+  const [a, b = a] = [...touches.values()];
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, gap: Math.hypot(a.x - b.x, a.y - b.y) };
+};
+$('framer-box').addEventListener('pointerdown', (event) => {
+  if (touches.size === 2) return;
+  $('framer-box').setPointerCapture(event.pointerId);
+  touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+});
+$('framer-box').addEventListener('pointermove', (event) => {
+  if (!touches.has(event.pointerId)) return;
+  const before = gesture();
+  touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  const after = gesture();
+  const side = $('framer-box').clientWidth;
+  const zoom = before.gap && after.gap ? framer.at.zoom * (after.gap / before.gap) : framer.at.zoom;
+  showFraming(reframe(framer.at, framer.ratio, zoom, (after.x - before.x) / side, (after.y - before.y) / side));
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  $('framer-box').addEventListener(type, (event) => touches.delete(event.pointerId));
+}
+
 /* Memória ao acaso, no Dashboard */
 
 const memory = { key: '', name: '', url: '' };
@@ -778,7 +860,10 @@ async function renderMemory() {
   // O dashboard pode ter sido redesenhado enquanto a foto carregava.
   $('memory-open').dataset.photo = key;
   $('memory-open').setAttribute('aria-label', `Ver a foto de ${longDate.format(fromKey(key))}`);
-  if (memory.url) $('memory-image').src = memory.url;
+  if (memory.url) {
+    $('memory-image').src = memory.url;
+    place($('memory-image'), getFraming(state, key), thumbs.get(name).ratio);
+  }
   $('memory-title').textContent = capital(longDate.format(fromKey(key)));
   $('memory-caption').textContent = caption(key);
   $('memory-other').hidden = ready.length < 2;
@@ -1083,9 +1168,16 @@ setInterval(() => {
 
 // Vindo da v0.0.8, a capa pode ainda não ter sido enviada.
 if (localStorage.getItem(KEYS.send) === null) localStorage.setItem(KEYS.send, JSON.stringify(state.cover.value ? [`capa-${state.cover.value}`] : []));
-allThumbs().then((all) => {
-  for (const [name, blob] of all) thumbs.set(name, URL.createObjectURL(blob));
+allThumbs().then(async (all) => {
+  for (const [name, { blob, ratio }] of all) keepThumb(name, blob, ratio);
   if (all.length) render();
+  // As miniaturas antigas eram quadradas: refaz-as a partir da foto inteira.
+  const old = all.filter(([, { ratio }]) => !ratio);
+  for (const [name] of old) {
+    const photo = await getPhoto(name);
+    if (photo) await addThumb(name, await photo.arrayBuffer());
+  }
+  if (old.length) render();
 }).catch(console.error);
 
 $('version').textContent = `v${VERSION}`;

@@ -192,9 +192,24 @@
       <p id="viewer-caption"></p>
       <div class="viewer-actions" id="viewer-actions">
         <button id="viewer-prev" type="button" aria-label="Foto anterior">‹</button>
+        <button id="viewer-adjust" type="button">Ajustar</button>
         <button id="viewer-change" type="button">Trocar</button>
         <button id="viewer-remove" type="button">Tirar</button>
         <button id="viewer-next" type="button" aria-label="Foto seguinte">›</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="viewer framer" id="framer" aria-labelledby="framer-title">
+    <div>
+      <h2 id="framer-title">Ajustar a foto</h2>
+      <div class="framer-box" id="framer-box"><img id="framer-image" alt="" draggable="false"></div>
+      <p>Arrasta a foto e aproxima ou afasta. É assim que aparece nas miniaturas e na Memória; ao abri-la, vê-se sempre inteira.</p>
+      <label for="framer-zoom">Aproximar</label>
+      <input id="framer-zoom" type="range" step="0.01">
+      <div class="viewer-actions">
+        <button id="framer-save" type="button">Guardar</button>
+        <button id="framer-cancel" type="button">Cancelar</button>
       </div>
     </div>
   </dialog>

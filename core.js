@@ -28,6 +28,10 @@ const count = (v) => (Number.isInteger(v) && v >= 0 && v <= MAX_COUNT ? v : 0);
 const between = (v, min, max, other) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : other);
 const stamp = (v) => (Number.isFinite(v) && v >= 0 ? v : 0);
 
+// O enquadramento de uma foto do dia. Só existe quando alguém a ajustou.
+const parseFraming = ({ x, y, zoom }) => ([x, y, zoom].every(Number.isFinite)
+  ? { x: between(x, 0, 1, .5), y: between(y, 0, 1, .5), zoom: between(zoom, .1, 4, 1) } : {});
+
 // Aceita qualquer JSON e devolve um estado válido, ou lança erro se não for nosso.
 // No formato 1 (v0.0.1) cada dia tinha uma só hora, que passa a valer para MyP e Eu.
 export function parseState(raw) {
@@ -48,7 +52,7 @@ export function parseState(raw) {
     if (PHOTO_RE.test(id)) state.devices[id] = { value: '', t: stamp(device?.t) };
   }
   for (const [key, photo] of Object.entries(raw.photos ?? {})) {
-    if (isDateKey(key) && PHOTO_RE.test(photo?.value)) state.photos[key] = { value: photo.value, t: stamp(photo.t) };
+    if (isDateKey(key) && PHOTO_RE.test(photo?.value)) state.photos[key] = { value: photo.value, t: stamp(photo.t), ...parseFraming(photo) };
   }
   for (const [key, day] of Object.entries(raw.days)) {
     if (isDateKey(key) && day && typeof day === 'object') {
@@ -88,7 +92,10 @@ export function serialize(state) {
     days[key] = { myp, eu, tMyp, tEu, ...(tTimes && { times, tTimes }) };
   }
   const photos = {};
-  for (const key of Object.keys(state.photos).sort()) photos[key] = { value: state.photos[key].value, t: state.photos[key].t };
+  for (const key of Object.keys(state.photos).sort()) {
+    const { value, t: at, x: left, y: top, zoom: scale } = state.photos[key];
+    photos[key] = { value, t: at, ...(scale && { x: left, y: top, zoom: scale }) };
+  }
   const devices = {};
   for (const id of Object.keys(state.devices).sort()) devices[id] = { t: state.devices[id].t };
   const { value, x, y, zoom, t } = state.cover;
@@ -104,7 +111,13 @@ export function serialize(state) {
 }
 
 // Ganha a alteração mais recente. O desempate é fixo para que dois aparelhos cheguem ao mesmo resultado.
-const newer = (a, b) => (a.t !== b.t ? (a.t > b.t ? a : b) : a.value >= b.value ? a : b);
+// Com a mesma foto e a mesma hora, só o enquadramento pode diferir: uma versão antiga da app deixa-o cair.
+const framingText = ({ x, y, zoom }) => (zoom ? `${zoom} ${x} ${y}` : '');
+const newer = (a, b) => {
+  if (a.t !== b.t) return a.t > b.t ? a : b;
+  if (a.value !== b.value) return a.value > b.value ? a : b;
+  return framingText(a) >= framingText(b) ? a : b;
+};
 
 // MyP, Eu e Times são independentes: mexer num nunca apaga os outros.
 export function merge(a, b) {
@@ -189,6 +202,17 @@ export const setCover = (state, change, now = Date.now()) =>
 // value vazio retira a foto do dia.
 export const setPhoto = (state, key, value, now = Date.now()) =>
   ({ ...state, photos: { ...state.photos, [key]: { value, t: Math.max(now, (state.photos[key]?.t ?? 0) + 1) } } });
+
+// Como a foto do dia aparece na moldura quadrada. A foto guardada continua inteira.
+const round = (n) => Math.round(n * 1e4) / 1e4;
+export const getFraming = (state, key) => {
+  const { x, y, zoom } = state.photos[key] ?? {};
+  return zoom ? { x, y, zoom } : { x: .5, y: .5, zoom: 1 };
+};
+export const setFraming = (state, key, { x, y, zoom }, now = Date.now()) => {
+  const photo = state.photos[key];
+  return { ...state, photos: { ...state.photos, [key]: { value: photo.value, x: round(x), y: round(y), zoom: round(zoom), t: Math.max(now, photo.t + 1) } } };
+};
 
 // A imagem que aparece nos dias com Times a zero.
 export const setZero = (state, value, now = Date.now()) => ({ ...state, zero: { value, t: Math.max(now, state.zero.t + 1) } });
