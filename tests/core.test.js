@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { addDays, buildRows, byWeekday, changeDay, changeTimes, dayTimes, forecast, emptyState, merge, parseState, records, serialize, setStart, summarize, upgradeLocal } from '../core.js';
+import { addDays, buildRows, byWeekday, changeDay, changeTimes, dayTimes, forecast, emptyState, merge, parseState, records, serialize, setCover, setStart, summarize, upgradeLocal } from '../core.js';
 import { nextVersion } from '../scripts/bump.js';
 import { buildSheet } from '../excel.js';
 import { syncOnce } from '../github.js';
@@ -141,6 +141,19 @@ test('o Excel tem uma linha por dia, com fórmulas e o Times alterado', () => {
   assert.ok(xml.includes('<c r="H8" s="1"><v>2</v></c>'));
   assert.ok(xml.includes('<f>IF(AND(C9=0,D9=0),0,1)</f><v>0</v>'));
   assert.ok(!xml.includes('r="B10"'));
+});
+
+test('a capa sincroniza à parte e não altera os dados de quem não a usa', () => {
+  const day = '2026-12-22';
+  const base = changeDay(emptyState(), day, 'eu', 1, 10);
+  assert.ok(!serialize(base).includes('cover'));
+  const a = setCover(base, { value: 'abc1', x: .2 }, 20);
+  const b = changeDay(base, day, 'myp', 2, 30);
+  for (const m of [merge(a, b), merge(b, a)]) assert.deepEqual([m.cover.value, m.cover.x, m.days[day].myp], ['abc1', .2, 2]);
+  assert.equal(merge(a, setCover(a, { value: '' }, 40)).cover.value, '');
+  assert.equal(serialize(parseState(JSON.parse(serialize(a)))), serialize(a));
+  const bad = parseState({ schema: 2, days: {}, cover: { value: '../dados', t: 5 } });
+  assert.equal(bad.cover.value, '');
 });
 
 test('versões', () => {

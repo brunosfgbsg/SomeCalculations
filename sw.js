@@ -1,8 +1,8 @@
-const VERSION = '0.0.7';
+const VERSION = '0.0.8';
 const PREFIX = 'somecalculations-';
 const CACHE = PREFIX + VERSION;
 const FILES = [
-  './', 'app.css', 'app.js', 'charts.js', 'core.js', 'excel.js', 'github.js', 'version.js', 'manifest.webmanifest',
+  './', 'app.css', 'app.js', 'charts.js', 'core.js', 'excel.js', 'github.js', 'photos.js', 'version.js', 'manifest.webmanifest',
   'fonts/bodoni-moda-latin-wght-italic.woff2', 'fonts/figtree-latin-wght-normal.woff2',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',
 ];

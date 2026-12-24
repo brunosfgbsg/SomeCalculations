@@ -86,6 +86,55 @@ h1 {
   text-wrap: balance;
 }
 
+/* Foto de capa */
+.cover { display: none; }
+.has-cover .cover {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: -1;
+  display: block;
+  height: calc(224px + env(safe-area-inset-top));
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 80%, transparent);
+  mask-image: linear-gradient(#000 80%, transparent);
+}
+.cover img, .cover-frame img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* O véu garante a leitura do texto branco sobre qualquer foto. */
+.cover::after, .cover-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(rgb(66 6 31 / .62), rgb(66 6 31 / .12) 34%, rgb(66 6 31 / .08) 48%, rgb(66 6 31 / .68) 74%, rgb(66 6 31 / .3));
+  pointer-events: none;
+}
+.has-cover .top, .has-cover .status { color: #fff; }
+.has-cover .top { text-shadow: 0 1px 6px rgb(66 6 31 / .6); }
+.has-cover #day-title {
+  margin-top: 92px;
+  font-size: clamp(22px, 6.9vw, 30px);
+  color: #fff;
+  text-shadow: 0 1px 10px rgb(66 6 31 / .7);
+  white-space: nowrap;
+}
+.has-cover .week { margin-top: 25px; }
+.has-cover .petals { margin-top: 12px; }
+.has-cover .times { margin-top: 10px; }
+.has-cover .stats { margin-top: 14px; }
+
+.cover-frame {
+  position: relative;
+  aspect-ratio: 390 / 224;
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: 30px 30px 30px 6px;
+  touch-action: none;
+  cursor: grab;
+}
+.cover-frame img { pointer-events: none; }
+.cover-frame span { position: absolute; left: 5%; top: 68%; z-index: 1; font: italic 500 6.2vw/1.08 var(--display); color: #fff; pointer-events: none; }
+@media (min-width: 480px) { .cover-frame span { font-size: 28px; } }
+input[type='range'] { min-height: 44px; padding: 0; border: 0; background: none; appearance: auto; accent-color: var(--lip); }
+
 /* Semana */
 .week { display: grid; grid-template-columns: repeat(7, 1fr); margin: 16px -6px 0; }
 .day {

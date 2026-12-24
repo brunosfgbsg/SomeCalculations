@@ -19,9 +19,11 @@ export const addDays = (key, n) => {
 };
 
 export const SCHEMA = 2;
-export const emptyState = () => ({ schema: SCHEMA, start: { value: DEFAULT_START, t: 0 }, days: {} });
+const NO_COVER = { value: '', x: .5, y: .5, zoom: 1, t: 0 };
+export const emptyState = () => ({ schema: SCHEMA, start: { value: DEFAULT_START, t: 0 }, cover: NO_COVER, days: {} });
 
 const count = (v) => (Number.isInteger(v) && v >= 0 && v <= MAX_COUNT ? v : 0);
+const between = (v, min, max, other) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : other);
 const stamp = (v) => (Number.isFinite(v) && v >= 0 ? v : 0);
 
 // Aceita qualquer JSON e devolve um estado válido, ou lança erro se não for nosso.
@@ -34,6 +36,11 @@ export function parseState(raw) {
   const state = emptyState();
   if (raw.start && isDateKey(String(raw.start.value))) {
     state.start = { value: raw.start.value, t: stamp(raw.start.t) };
+  }
+  // O valor é o nome do ficheiro da foto, por isso só aceita letras e números.
+  if (raw.cover && /^[a-z0-9]{0,40}$/.test(raw.cover.value)) {
+    const { value, x, y, zoom, t } = raw.cover;
+    state.cover = { value, x: between(x, 0, 1, .5), y: between(y, 0, 1, .5), zoom: between(zoom, 1, 3, 1), t: stamp(t) };
   }
   for (const [key, day] of Object.entries(raw.days)) {
     if (isDateKey(key) && day && typeof day === 'object') {
@@ -72,7 +79,13 @@ export function serialize(state) {
     // Times só vai no ficheiro se alguém lhe mexeu, para a v0.0.2 continuar a ver os mesmos dados.
     days[key] = { myp, eu, tMyp, tEu, ...(tTimes && { times, tTimes }) };
   }
-  return JSON.stringify({ schema: SCHEMA, start: { value: state.start.value, t: state.start.t }, days }, null, 1);
+  const { value, x, y, zoom, t } = state.cover;
+  return JSON.stringify({
+    schema: SCHEMA,
+    start: { value: state.start.value, t: state.start.t },
+    ...(t && { cover: { value, x, y, zoom, t } }),
+    days,
+  }, null, 1);
 }
 
 // Ganha a alteração mais recente. O desempate é fixo para que dois aparelhos cheguem ao mesmo resultado.
@@ -82,6 +95,7 @@ const newer = (a, b) => (a.t !== b.t ? (a.t > b.t ? a : b) : a.value >= b.value 
 export function merge(a, b) {
   const out = emptyState();
   out.start = newer(a.start, b.start);
+  out.cover = newer(a.cover, b.cover);
   for (const key of new Set([...Object.keys(a.days), ...Object.keys(b.days)])) {
     const x = getDay(a, key);
     const y = getDay(b, key);
@@ -126,6 +140,9 @@ export function changeTimes(state, key, delta, now = Date.now()) {
 
 export const setStart = (state, value, now = Date.now()) =>
   ({ ...state, start: { value, t: Math.max(now, state.start.t + 1) } });
+
+export const setCover = (state, change, now = Date.now()) =>
+  ({ ...state, cover: { ...state.cover, ...change, t: Math.max(now, state.cover.t + 1) } });
 
 // O início nunca esconde registos anteriores à data escolhida.
 export function firstDay(state, today) {

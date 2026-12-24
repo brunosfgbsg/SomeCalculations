@@ -11,14 +11,14 @@ export class SyncError extends Error {
   }
 }
 
-async function call(cfg, path, options = {}) {
+async function call(cfg, path, { accept = 'application/vnd.github+json', ...options } = {}) {
   let res;
   try {
     res = await fetch(`${API}/repos/${cfg.repo}${path}`, {
       ...options,
       cache: 'no-store',
       headers: {
-        Accept: 'application/vnd.github+json',
+        Accept: accept,
         Authorization: `Bearer ${cfg.token}`,
         'X-GitHub-Api-Version': '2022-11-28',
       },
@@ -86,4 +86,43 @@ export async function syncOnce(cfg, getLocal, setLocal) {
     if (res.status !== 409 && res.status !== 422) throw new SyncError(`Não consegui guardar (erro ${res.status}).`);
   }
   throw new SyncError('Outro aparelho está a guardar ao mesmo tempo. A app tenta de novo mais tarde.');
+}
+
+/* ---------- Fotos ---------- */
+
+const photoPath = (id) => `/contents/fotos/capa-${id}.jpg`;
+
+function toBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(text);
+}
+
+export async function uploadPhoto(cfg, id, buffer) {
+  const body = JSON.stringify({ message: 'Sincronizar foto', content: toBase64(buffer) });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await call(cfg, photoPath(id), { method: 'PUT', body });
+    // 422: já lá está um ficheiro com este nome, que só pode ser esta foto.
+    if (res.ok || res.status === 422) return;
+    if (res.status !== 409) throw new SyncError(`Não consegui guardar a foto (erro ${res.status}).`);
+  }
+  throw new SyncError('Não consegui guardar a foto. A app tenta de novo mais tarde.');
+}
+
+// null = o outro telemóvel ainda não acabou de a enviar.
+export async function downloadPhoto(cfg, id) {
+  const res = await call(cfg, photoPath(id), { accept: 'application/vnd.github.raw+json' });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new SyncError(`Não consegui ir buscar a foto (erro ${res.status}).`);
+  return res.arrayBuffer();
+}
+
+// Devolve true quando a foto já não está no repositório.
+export async function deletePhoto(cfg, id) {
+  const res = await call(cfg, photoPath(id));
+  if (res.status === 404) return true;
+  if (!res.ok) return false;
+  const { sha } = await res.json();
+  return (await call(cfg, photoPath(id), { method: 'DELETE', body: JSON.stringify({ message: 'Retirar foto', sha }) })).ok;
 }

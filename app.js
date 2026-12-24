@@ -1,10 +1,11 @@
 import {
   addDays, autoTimes, buildRows, changeDay, changeTimes, dayTimes, emptyState, firstDay, fromKey, getDay, isDateKey,
-  serialize, setStart, summarize, toKey, upgradeLocal,
+  serialize, setCover, setStart, summarize, toKey, upgradeLocal,
 } from './core.js';
 import { renderDashboard } from './charts.js';
 import { buildWorkbook } from './excel.js';
-import { SyncError, checkRepo, syncOnce } from './github.js';
+import { SyncError, checkRepo, deletePhoto, downloadPhoto, syncOnce, uploadPhoto } from './github.js';
+import { drag, frame, getPhoto, photoIds, putPhoto, removePhoto, shrink } from './photos.js';
 import { VERSION } from './version.js';
 
 const $ = (id) => document.getElementById(id);
@@ -168,6 +169,7 @@ function render() {
   renderDay(summary);
   renderHistory(rows, summary);
   drawDashboard();
+  renderCover();
   renderSync();
   if (document.activeElement !== $('start')) $('start').value = state.start.value;
   $('start').max = today;
@@ -188,6 +190,7 @@ function showView(focus = true) {
     if (name === view) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  toggleCover();
   // A animação de entrada corre só ao abrir o separador, não a cada sincronização.
   $('dashboard').classList.add('enter');
   drawDashboard();
@@ -230,7 +233,10 @@ async function runSync() {
       if (config === current && store(next)) render();
     });
     sync.error = null;
-    if (config === current) localStorage.setItem(KEYS.synced, text);
+    if (config === current) {
+      localStorage.setItem(KEYS.synced, text);
+      await syncPhotos(current);
+    }
   } catch (error) {
     if (!(error instanceof SyncError)) console.error(error);
     sync.error = error instanceof SyncError ? error : new SyncError('A sincronização falhou. A app tenta de novo mais tarde.');
@@ -268,6 +274,9 @@ $('sync-form').addEventListener('submit', async (event) => {
     config = { repo, token };
     localStorage.setItem(KEYS.config, JSON.stringify(config));
     $('token').value = '';
+    // Pode ser outro repositório, que ainda não tem a foto.
+    const photo = state.cover.value && await getPhoto(state.cover.value);
+    if (photo) await putPhoto(state.cover.value, { ...photo, sent: false });
     await runSync();
   } catch (error) {
     $('sync-note').textContent = error.message;
@@ -290,6 +299,118 @@ $('disconnect').addEventListener('click', () => {
   renderSync();
   $('sync-note').textContent = 'Desligado. Os dados continuam neste telemóvel e no GitHub.';
 });
+
+/* ---------- Foto de capa ---------- */
+
+let cover = { id: '', url: '' }; // a foto que está no ecrã
+let adding = ''; // a que está a ser guardada, para a limpeza não a apagar
+
+function toggleCover() {
+  document.body.classList.toggle('has-cover', Boolean(cover.url) && !$('view-dia').hidden);
+}
+
+async function renderCover() {
+  const id = state.cover.value;
+  if (cover.id !== id) {
+    const photo = id ? await getPhoto(id).catch(() => null) : null;
+    // Entretanto pode ter mudado, ou outra chamada já a pode ter mostrado.
+    if (state.cover.value !== id || cover.id === id) return;
+    if (cover.url) URL.revokeObjectURL(cover.url);
+    // Sem a foto ainda no telemóvel, o id fica vazio para voltar a tentar.
+    cover = photo ? { id, url: URL.createObjectURL(new Blob([photo.buffer], { type: 'image/jpeg' })) } : { id: '', url: '' };
+    for (const image of document.querySelectorAll('.cover img, .cover-frame img')) {
+      if (cover.url) image.src = cover.url;
+      else image.removeAttribute('src');
+    }
+  }
+  const shown = Boolean(cover.url);
+  for (const image of document.querySelectorAll('.cover img, .cover-frame img')) frame(image, state.cover);
+  $('cover-edit').hidden = !shown;
+  $('cover-remove').hidden = !shown;
+  $('cover-pick').textContent = shown ? 'Trocar a foto' : 'Escolher foto';
+  $('cover-zoom').value = state.cover.zoom;
+  $('cover-date').textContent = capital(longDate.format(fromKey(today)));
+  toggleCover();
+}
+
+async function syncPhotos(current) {
+  const id = state.cover.value;
+  if (id) {
+    const photo = await getPhoto(id);
+    if (!photo) {
+      const buffer = await downloadPhoto(current, id);
+      if (buffer) {
+        await putPhoto(id, { buffer, sent: true });
+        renderCover();
+      }
+    } else if (!photo.sent) {
+      await uploadPhoto(current, id, photo.buffer);
+      await putPhoto(id, { ...photo, sent: true });
+    }
+  }
+  // As fotos que este telemóvel teve e já não são a capa saem dos dois lados.
+  for (const old of await photoIds()) {
+    if (old !== state.cover.value && old !== adding && await deletePhoto(current, old)) await removePhoto(old);
+  }
+}
+
+$('cover-pick').addEventListener('click', () => $('cover-file').click());
+$('cover-file').addEventListener('change', async () => {
+  const [file] = $('cover-file').files;
+  $('cover-file').value = '';
+  if (!file) return;
+  const note = $('cover-note');
+  $('cover-pick').disabled = true;
+  note.textContent = 'A preparar a foto…';
+  try {
+    const buffer = await shrink(file);
+    adding = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    await putPhoto(adding, { buffer, sent: false });
+    edit(setCover(state, { value: adding, x: .5, y: .5, zoom: 1 }));
+    note.textContent = '';
+  } catch (error) {
+    console.error(error);
+    note.textContent = 'Não consegui usar essa foto. Experimenta outra.';
+  } finally {
+    adding = '';
+    $('cover-pick').disabled = false;
+  }
+});
+$('cover-remove').addEventListener('click', () => {
+  edit(setCover(state, { value: '', x: .5, y: .5, zoom: 1 }));
+  $('cover-note').textContent = 'Foto retirada.';
+});
+
+// Enquanto se arrasta só muda a imagem; grava-se uma vez, no fim.
+const preview = (position) => {
+  for (const image of document.querySelectorAll('.cover img, .cover-frame img')) frame(image, position);
+};
+$('cover-zoom').addEventListener('input', () => preview({ ...state.cover, zoom: Number($('cover-zoom').value) }));
+$('cover-zoom').addEventListener('change', () => edit(setCover(state, { zoom: Number($('cover-zoom').value) })));
+
+let grip = null;
+const frameBox = $('cover-frame');
+frameBox.addEventListener('pointerdown', (event) => {
+  if (grip) return;
+  frameBox.setPointerCapture(event.pointerId);
+  grip = { id: event.pointerId, left: event.clientX, top: event.clientY, from: state.cover, to: null };
+});
+frameBox.addEventListener('pointermove', (event) => {
+  if (event.pointerId !== grip?.id) return;
+  grip.to = drag(frameBox.querySelector('img'), grip.from, event.clientX - grip.left, event.clientY - grip.top);
+  preview(grip.to);
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  frameBox.addEventListener(type, (event) => {
+    if (event.pointerId !== grip?.id) return;
+    const { to } = grip;
+    grip = null;
+    if (to) edit(setCover(state, to));
+  });
+}
+
+// Se o Dia deslizar, a foto acompanha a data.
+main.addEventListener('scroll', () => { $('cover').style.transform = `translateY(${-main.scrollTop}px)`; }, { passive: true });
 
 /* ---------- Excel ---------- */
 
