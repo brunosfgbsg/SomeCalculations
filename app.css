@@ -176,7 +176,8 @@ input[type='range'] { min-height: 44px; padding: 0; border: 0; background: none;
   transform-origin: 0 100%;
   background: radial-gradient(circle at 66% 24%, #97264f, var(--wine) 52%, #3b041c);
 }
-.petal:active { transform: scale(.95); transition-duration: .08s; }
+.petal:disabled { opacity: .72; cursor: default; }
+.petal:not(:disabled):active { transform: scale(.95); transition-duration: .08s; }
 .petal-value { font: italic 500 clamp(76px, 25vw, 112px)/.95 var(--display); font-variant-numeric: lining-nums; }
 .petal-name { margin-top: 2px; font-size: 17px; font-weight: 600; }
 .bump { animation: bump .5s cubic-bezier(.2, 1.4, .4, 1); }
@@ -219,6 +220,8 @@ input[type='range'] { min-height: 44px; padding: 0; border: 0; background: none;
   box-shadow: inset 0 0 0 1.5px var(--lip);
 }
 .times .mini { margin-left: 8px; }
+.past { grid-template-columns: 1fr auto; box-shadow: inset 0 0 0 1.5px var(--wine); }
+.past .pill { background: var(--wine); }
 .moment p { font-size: 15px; font-weight: 600; line-height: 1.25; }
 .pill { min-height: 48px; padding: 0 16px; border-radius: 24px 24px 24px 4px; background: var(--lip); color: #fff; font-size: 15px; font-weight: 600; }
 .pill + .pill { background: var(--wine); }
@@ -331,6 +334,7 @@ tbody .zero { opacity: .5; }
 .viewer-actions { display: grid; grid-template-columns: 56px 1fr 1fr 56px; gap: 8px; margin-top: 10px; }
 .viewer-actions button { min-height: 48px; border-radius: 24px 24px 24px 4px; background: rgb(255 255 255 / .12); font-weight: 600; }
 .viewer-actions button:disabled { opacity: .3; cursor: default; }
+#viewer-next { grid-column: 4; }
 .viewer-actions [aria-label] { font-size: 26px; line-height: 1; }
 .viewer :focus-visible { outline-color: #fff; }
 

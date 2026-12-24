@@ -207,9 +207,6 @@ export const photoNames = (state) => [
 
 const usedDays = (state) => Object.keys(state.days).filter((k) => dayTimes(state.days[k])).sort();
 
-// O registo mais antigo que se pode abrir, mesmo que seja de um ano anterior.
-export const firstDay = (state, today) => [state.start.value, today, ...usedDays(state).slice(0, 1)].sort()[0];
-
 // O período atual começa no primeiro dia escolhido. O que é anterior divide-se em anos civis completos.
 export function periods(state, today) {
   const start = state.start.value < today ? state.start.value : today;
@@ -222,6 +219,9 @@ export function periods(state, today) {
     { id: 'atual', name: 'Atual', start, end: today },
   ];
 }
+
+// O dia mais antigo que se pode abrir.
+export const firstDay = (state, today) => periods(state, today)[0].start;
 
 // As mesmas colunas do Excel, para os dias de um período. Sem período, é o atual.
 export function buildRows(state, today, { start, end } = periods(state, today).at(-1)) {

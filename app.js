@@ -38,6 +38,9 @@ let state = loadState();
 let today = toKey(new Date());
 let selected = today;
 let year = 'atual';
+// Os dias dos anos anteriores só se alteram depois de tocar em Editar, e um de cada vez.
+let unlocked = '';
+const isLocked = (key) => key < state.start.value && key !== unlocked;
 let config = JSON.parse(localStorage.getItem(KEYS.config) ?? 'null');
 let sync = { busy: false, again: false, error: null, at: 0 };
 
@@ -108,18 +111,24 @@ function renderWeek() {
 
 function renderDay(summary) {
   const day = getDay(state, selected);
+  const locked = isLocked(selected);
   $('day-title').textContent = capital(longDate.format(fromKey(selected)));
   renderWeek();
   for (const [field, name] of [['myp', 'MyP'], ['eu', 'Eu']]) {
     $(`value-${field}`).textContent = day[field];
+    document.querySelector(`.petal[data-field=${field}]`).disabled = locked;
     document.querySelector(`.petal[data-field=${field}]`).setAttribute('aria-label', `Juntar um a ${name}. Tem ${day[field]}.`);
-    document.querySelector(`.minus[data-field=${field}]`).disabled = day[field] === 0;
+    document.querySelector(`.minus[data-field=${field}]`).disabled = locked || day[field] === 0;
   }
   $('day-total').textContent = day.myp + day.eu;
   const times = dayTimes(day);
   $('value-times').textContent = times;
   $('times-note').textContent = times === autoTimes(day) ? 'automático' : 'alterado';
-  document.querySelector('.minus[data-field=times][data-delta="-1"]').disabled = times === autoTimes(day);
+  document.querySelector('.minus[data-field=times][data-delta="-1"]').disabled = locked || times === autoTimes(day);
+  document.querySelector('.minus[data-field=times][data-delta="1"]').disabled = locked;
+  $('past').hidden = selected >= state.start.value;
+  $('past-text').textContent = locked ? `Dia de ${selected.slice(0, 4)}, bloqueado` : `A editar um dia de ${selected.slice(0, 4)}`;
+  $('past-edit').textContent = locked ? 'Editar' : 'Concluir';
   renderDayPhoto(times);
   $('stat-tt').textContent = stat(summary.tripsPerTime);
   $('stat-td').textContent = stat(summary.timesPerDay);
@@ -258,6 +267,10 @@ function go(view) {
 }
 
 function showView(focus = true) {
+  if (unlocked && location.hash !== '#dia') {
+    unlocked = '';
+    render();
+  }
   const hash = location.hash.slice(1);
   const view = VIEWS.includes(hash) ? hash : 'dia';
   for (const name of VIEWS) {
@@ -283,6 +296,7 @@ function refreshToday() {
   const now = toKey(new Date());
   if (now === today) return;
   if (selected === today || selected > now) selected = now;
+  unlocked = '';
   today = now;
   render();
 }
@@ -593,7 +607,7 @@ async function addThumb(name, buffer) {
 
 function renderDayPhoto(times) {
   const name = pictureOf(selected);
-  $('moment').hidden = !times || Boolean(name);
+  $('moment').hidden = !times || Boolean(name) || isLocked(selected);
   $('moment-text').textContent = selected < state.start.value ? 'Podes juntar uma foto' : 'Falta a foto deste dia';
   $('moment-open').hidden = !name;
   $('moment-open').dataset.photo = selected;
@@ -699,6 +713,8 @@ async function showPhoto(key) {
   $('viewer-prev').disabled = key === days[0];
   $('viewer-next').disabled = key === days[days.length - 1];
   $('viewer-remove').textContent = 'Tirar';
+  $('viewer-change').hidden = isLocked(key);
+  $('viewer-remove').hidden = isLocked(key);
   await showPicture(pictureOf(key), !photoOf(key));
 }
 
@@ -969,6 +985,7 @@ main.addEventListener('click', (event) => {
   }
   const counter = event.target.closest('[data-delta]');
   if (counter) {
+    if (isLocked(selected)) return;
     const { field } = counter.dataset;
     const before = state;
     const delta = Number(counter.dataset.delta);
@@ -990,6 +1007,7 @@ main.addEventListener('click', (event) => {
   }
   const day = event.target.closest('[data-day]');
   if (day) {
+    if (day.dataset.day !== selected) unlocked = '';
     selected = day.dataset.day;
     render();
     if (['#historico', '#dashboard'].includes(location.hash)) go('dia');
@@ -1000,6 +1018,10 @@ $('start').addEventListener('change', () => {
   const { value } = $('start');
   if (isDateKey(value) && value <= today && value >= '2000-01-01') edit(setStart(state, value));
   else $('start').value = state.start.value;
+});
+$('past-edit').addEventListener('click', () => {
+  unlocked = unlocked ? '' : selected;
+  render();
 });
 $('status').addEventListener('click', () => { go('definicoes'); });
 
