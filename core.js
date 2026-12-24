@@ -184,18 +184,39 @@ export const photoNames = (state) => [
   ...Object.keys(state.photos).sort().reverse().map((key) => photoName(state, key)),
 ].filter(Boolean);
 
-// O início nunca esconde registos anteriores à data escolhida.
-export function firstDay(state, today) {
-  const used = Object.keys(state.days).filter((k) => dayTimes(state.days[k]));
-  return [state.start.value, today, ...used].sort()[0];
+const usedDays = (state) => Object.keys(state.days).filter((k) => dayTimes(state.days[k])).sort();
+
+// O registo mais antigo que se pode abrir, mesmo que seja de um ano anterior.
+export const firstDay = (state, today) => [state.start.value, today, ...usedDays(state).slice(0, 1)].sort()[0];
+
+const yearsBefore = (key, n) => {
+  const d = fromKey(key);
+  d.setFullYear(d.getFullYear() - n);
+  return toKey(d);
+};
+
+// O período atual começa no primeiro dia escolhido; o que é anterior divide-se em anos, contados desse dia para trás.
+// Cada ano tem o nome do ano civil em que acaba. O mais antigo começa no seu primeiro registo.
+export function periods(state, today) {
+  const start = state.start.value < today ? state.start.value : today;
+  const list = [{ id: 'atual', name: 'Atual', start, end: today }];
+  const used = usedDays(state).filter((k) => k < start);
+  for (let n = 1, end = addDays(start, -1); used.length && end >= used[0]; n++) {
+    const from = yearsBefore(start, n);
+    if (used.some((k) => k >= from && k <= end)) {
+      list.unshift({ id: end.slice(0, 4), name: end.slice(0, 4), start: from < used[0] ? used[0] : from, end });
+    }
+    end = addDays(from, -1);
+  }
+  return list;
 }
 
-// As mesmas colunas do Excel, só até hoje.
-export function buildRows(state, today) {
+// As mesmas colunas do Excel, para os dias de um período. Sem período, é o atual.
+export function buildRows(state, today, { start, end } = periods(state, today).at(-1)) {
   const rows = [];
   let totMyp = 0;
   let totEu = 0;
-  for (let key = firstDay(state, today); key <= today; key = addDays(key, 1)) {
+  for (let key = start; key <= end; key = addDays(key, 1)) {
     const day = getDay(state, key);
     const { myp, eu } = day;
     totMyp += myp;
@@ -203,6 +224,18 @@ export function buildRows(state, today) {
     rows.push({ key, myp, eu, total: myp + eu, totMyp, totEu, times: dayTimes(day) });
   }
   return rows;
+}
+
+// Totais de cada mês, para os anos já fechados.
+export function byMonth(rows) {
+  const months = new Map();
+  for (const r of rows) {
+    const key = r.key.slice(0, 7);
+    const m = months.get(key) ?? { key, myp: 0, eu: 0, total: 0, times: 0 };
+    for (const field of ['myp', 'eu', 'total', 'times']) m[field] += r[field];
+    months.set(key, m);
+  }
+  return [...months.values()];
 }
 
 export function summarize(rows) {

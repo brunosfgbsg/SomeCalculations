@@ -1,6 +1,6 @@
 import {
   addDays, addDevice, autoTimes, buildRows, changeDay, changeTimes, dayTimes, emptyState, firstDay, fromKey, getDay, isDateKey,
-  photoName, photoNames, serialize, setCover, setPhoto, setStart, setZero, summarize, toKey, upgradeLocal, zeroName,
+  periods, photoName, photoNames, serialize, setCover, setPhoto, setStart, setZero, summarize, toKey, upgradeLocal, zeroName,
 } from './core.js';
 import { renderDashboard } from './charts.js';
 import { buildWorkbook } from './excel.js';
@@ -36,6 +36,7 @@ function loadState() {
 let state = loadState();
 let today = toKey(new Date());
 let selected = today;
+let year = 'atual';
 let config = JSON.parse(localStorage.getItem(KEYS.config) ?? 'null');
 let sync = { busy: false, again: false, error: null, at: 0 };
 
@@ -129,9 +130,9 @@ const photoOf = (key) => (dayTimes(getDay(state, key)) ? photoName(state, key) :
 const pictureOf = (key) => (dayTimes(getDay(state, key)) ? photoName(state, key) : zeroName(state));
 
 // Miniatura que abre a foto, ou um + que leva ao dia a que ela falta.
-function photoButton(row) {
+function photoButton(row, closed) {
   const name = pictureOf(row.key);
-  if (!name && !row.times) return '';
+  if (!name && (!row.times || closed)) return '';
   const label = longDate.format(fromKey(row.key));
   const button = el('button', { type: 'button', className: name ? 'mini' : 'mini missing', textContent: name ? '' : '+' });
   button.setAttribute('aria-label', name ? `Ver a imagem de ${label}` : `Juntar a foto de ${label}`);
@@ -142,11 +143,34 @@ function photoButton(row) {
   return button;
 }
 
-function renderHistory(rows, summary) {
+// O mesmo ano fica escolhido no Dashboard e no Histórico.
+const shownPeriod = () => {
+  const all = periods(state, today);
+  return all.find((p) => p.id === year) ?? all.at(-1);
+};
+
+function renderYears() {
+  const all = periods(state, today);
+  const { id } = shownPeriod();
+  for (const box of document.querySelectorAll('.years')) {
+    box.hidden = all.length < 2;
+    const focused = box.contains(document.activeElement) && document.activeElement.dataset.year;
+    box.replaceChildren(...all.map((p) => {
+      const button = el('button', { type: 'button', textContent: p.name });
+      button.dataset.year = p.id;
+      button.setAttribute('aria-pressed', p.id === id);
+      return button;
+    }));
+    if (focused) box.querySelector(`[data-year="${focused}"]`)?.focus();
+  }
+}
+
+function renderHistory(rows, summary, closed) {
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   $('history-lead').textContent =
     `${plural(summary.trips, 'trip', 'trips')} e ${plural(summary.times, 'time', 'times')} em ${plural(summary.days, 'dia', 'dias')}.`;
-  const missing = rows.filter((row) => row.times && !photoName(state, row.key)).length;
+  // Os anos anteriores não têm fotos, por isso não se pedem.
+  const missing = closed ? 0 : rows.filter((row) => row.times && !photoName(state, row.key)).length;
   $('history-missing').textContent = missing ? `${missing === 1 ? 'Falta a foto de 1 dia' : `Faltam as fotos de ${missing} dias`}. Toca em + para a juntar.` : '';
 
   const months = new Map();
@@ -170,7 +194,7 @@ function renderHistory(rows, summary) {
       const cell = (value, sum) => el('td', { textContent: value, className: value === 0 ? 'zero' : sum ? 'sum' : '' });
       return el('tr', {}, el('th', { scope: 'row' }, open),
         cell(row.myp), cell(row.eu), cell(row.total, true), cell(row.totMyp), cell(row.totEu), cell(row.times),
-        el('td', {}, photoButton(row)));
+        el('td', {}, photoButton(row, closed)));
     })))));
 }
 
@@ -208,15 +232,16 @@ function renderSync() {
 
 // Os gráficos precisam da largura real, por isso só se desenham à vista.
 function drawDashboard() {
-  if (!$('view-dashboard').hidden) renderDashboard($('dashboard'), buildRows(state, today), today, (key) => thumbs.get(photoOf(key)) ?? '');
+  if (!$('view-dashboard').hidden) renderDashboard($('dashboard'), buildRows(state, today, shownPeriod()), shownPeriod().id !== 'atual', (key) => thumbs.get(photoOf(key)) ?? '');
   if (!$('view-dashboard').hidden) renderMemory();
 }
 
 function render() {
-  const rows = buildRows(state, today);
-  const summary = summarize(rows);
-  renderDay(summary);
-  renderHistory(rows, summary);
+  const period = shownPeriod();
+  const rows = buildRows(state, today, period);
+  renderDay(summarize(buildRows(state, today)));
+  renderYears();
+  renderHistory(rows, summarize(rows), period.id !== 'atual');
   drawDashboard();
   renderCover();
   renderZero();
@@ -568,7 +593,7 @@ async function addThumb(name, buffer) {
 function renderDayPhoto(times) {
   const name = pictureOf(selected);
   $('moment').hidden = !times || Boolean(name);
-  $('moment-text').textContent = 'Falta a foto deste dia';
+  $('moment-text').textContent = selected < state.start.value ? 'Podes juntar uma foto' : 'Falta a foto deste dia';
   $('moment-open').hidden = !name;
   $('moment-open').dataset.photo = selected;
   const image = $('moment-image');
@@ -891,6 +916,12 @@ main.addEventListener('click', (event) => {
     void value.offsetWidth;
     value.classList.add('bump');
     $('announce').textContent = `${NAMES[field]}: ${value.textContent}`;
+    return;
+  }
+  const chosen = event.target.closest('[data-year]');
+  if (chosen) {
+    year = chosen.dataset.year;
+    render();
     return;
   }
   const day = event.target.closest('[data-day]');

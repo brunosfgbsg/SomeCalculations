@@ -234,6 +234,9 @@ td .mini.missing { border: 1.5px dashed var(--lip); background: none; color: var
 .stats dt { margin-top: 3px; font-size: 13px; color: var(--soft); }
 
 /* Histórico */
+.years { display: flex; gap: 6px; margin-top: 12px; }
+.years button { flex: 1; min-height: 48px; border-radius: 24px 24px 24px 4px; background: var(--panel); font-weight: 600; }
+.years button[aria-pressed=true] { background: var(--wine); color: #fff; }
 .lead { margin-top: 8px; color: var(--soft); }
 table { width: 100%; margin-top: 28px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 caption { padding-bottom: 6px; text-align: left; font: italic 500 23px/1.2 var(--display); }
@@ -263,6 +266,7 @@ tbody .zero { opacity: .5; }
 .trio dt small { display: block; font-size: 12px; }
 .solo { grid-template-columns: 1fr 1fr; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .key { display: flex; gap: 16px; margin-top: 10px; font-size: 13px; }
+.means { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .key span::before, .share dt::before, .solo dt::before {
   content: '';
   display: inline-block;

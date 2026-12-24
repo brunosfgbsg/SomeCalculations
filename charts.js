@@ -1,5 +1,5 @@
 // Gráficos do dashboard, em SVG e HTML simples.
-import { TARGET, addDays, byWeekday, daysBetween, forecast, fromKey, records } from './core.js';
+import { TARGET, addDays, byMonth, byWeekday, daysBetween, forecast, fromKey, records, summarize } from './core.js';
 
 const LIP = '#c20f3f';
 const WINE = '#570a2b';
@@ -14,6 +14,7 @@ const monthYear = date({ month: 'long', year: 'numeric' });
 const monthShort = date({ month: 'short' });
 const whole = new Intl.NumberFormat('pt-PT');
 const decimal = new Intl.NumberFormat('pt-PT', { maximumFractionDigits: 1 });
+const decimal2 = new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const capital = (s) => s[0].toUpperCase() + s.slice(1);
 const plural = (n, one, many) => `${whole.format(n)} ${n === 1 ? one : many}`;
 
@@ -45,6 +46,19 @@ function track(svg, width, show) {
   };
   svg.addEventListener('pointerdown', move);
   svg.addEventListener('pointermove', move);
+}
+
+/* ---------- Totais de um ano fechado ---------- */
+
+function totalsPanel(rows) {
+  const sum = summarize(rows);
+  const stat = (value, name) => h('div', {}, h('dd', { textContent: value }), h('dt', { textContent: name }));
+  const two = (n) => decimal2.format(n ?? 0);
+  return panel('Totais',
+    h('p', { textContent: `De ${longDate.format(fromKey(rows[0].key))} a ${longDate.format(fromKey(rows.at(-1).key))}.` }),
+    h('div', { className: 'hero' }, h('b', { textContent: whole.format(sum.trips) }), h('span', { textContent: 'trips no total' })),
+    h('dl', { className: 'trio' }, stat(whole.format(rows.at(-1).totMyp), 'MyP'), stat(whole.format(rows.at(-1).totEu), 'Eu'), stat(whole.format(sum.times), 'Times')),
+    h('dl', { className: 'trio means' }, stat(two(sum.tripsPerTime), 'Trips / Times'), stat(two(sum.timesPerDay), 'Times / dia'), stat(two(sum.tripsPerDay), 'Trips / dia')));
 }
 
 /* ---------- Previsão ---------- */
@@ -129,11 +143,11 @@ function pathChart(past, f, width) {
   return [svg, readout];
 }
 
-/* ---------- Últimos dias ---------- */
+/* ---------- Barras por dia ou por mês ---------- */
 
-function daysPanel(rows, width) {
-  const n = Math.min(14, Math.max(7, rows.length));
-  const list = rows.slice(-n);
+// items: { myp, eu, total, times }. label dá as duas linhas por baixo de cada barra e full o nome por extenso.
+function barsPanel(title, summary, list, slots, width, label, full) {
+  const n = slots;
   const H = 180;
   const base = H - 36;
   const top = Math.max(...list.map((r) => r.total), 1);
@@ -143,7 +157,7 @@ function daysPanel(rows, width) {
   // Poucos dias começam à esquerda, com o espaço dos próximos por preencher.
   const x = (i) => i * slot + (slot - w) / 2;
   const svg = s('svg', { viewBox: `0 0 ${width} ${H}`, role: 'img' });
-  svg.setAttribute('aria-label', `Trips nos últimos ${list.length} dias. Os mesmos números estão no Histórico.`);
+  svg.setAttribute('aria-label', `${summary} Os mesmos números estão no Histórico.`);
   const mark = s('rect', { y: 0, width: slot, height: H, rx: 12, fill: WINE, 'fill-opacity': .08 });
   svg.append(mark, s('line', { x1: 0, x2: width, y1: base + .5, y2: base + .5, stroke: LINE }));
 
@@ -158,9 +172,9 @@ function daysPanel(rows, width) {
     if (r.myp) group.append(bar(x(i), base, y(r.myp), LIP, !r.eu));
     if (r.eu) group.append(bar(x(i), base - y(r.myp) - gap, Math.max(2, y(r.eu) - gap), WINE, true));
     const cx = x(i) + w / 2;
-    const day = fromKey(r.key);
-    svg.append(group, s('text', { x: cx, y: base + 16, 'text-anchor': 'middle' }, WEEK[(day.getDay() + 6) % 7][0].toUpperCase()),
-      s('text', { x: cx, y: base + 31, 'text-anchor': 'middle' }, day.getDate()));
+    const [upper, lower] = label(r);
+    svg.append(group, s('text', { x: cx, y: base + 16, 'text-anchor': 'middle' }, upper),
+      s('text', { x: cx, y: base + 31, 'text-anchor': 'middle' }, lower));
     if (r.total) svg.append(s('text', { class: 'strong', x: cx, y: base - y(r.total) - 6, 'text-anchor': 'middle' }, r.total));
   });
 
@@ -168,11 +182,27 @@ function daysPanel(rows, width) {
   const show = (i) => {
     const r = list[i];
     mark.setAttribute('x', i * slot);
-    readout.textContent = `${capital(dayMonth.format(fromKey(r.key)))}: MyP\u00a0${r.myp}, Eu\u00a0${r.eu}, Times\u00a0${r.times}`;
+    readout.textContent = `${capital(full(r))}: MyP\u00a0${r.myp}, Eu\u00a0${r.eu}, Times\u00a0${r.times}`;
   };
   show(list.length - 1);
   track(svg, width, (px) => show(Math.min(list.length - 1, Math.max(0, Math.floor(px / slot)))));
-  return panel('Dia a dia', key(), svg, readout);
+  return panel(title, key(), svg, readout);
+}
+
+function daysPanel(rows, width) {
+  const n = Math.min(14, Math.max(7, rows.length));
+  const list = rows.slice(-n);
+  return barsPanel('Dia a dia', `Trips nos últimos ${list.length} dias.`, list, n, width, (r) => {
+    const day = fromKey(r.key);
+    return [WEEK[(day.getDay() + 6) % 7][0].toUpperCase(), day.getDate()];
+  }, (r) => dayMonth.format(fromKey(r.key)));
+}
+
+function monthsPanel(rows, width) {
+  const list = byMonth(rows);
+  return barsPanel('Mês a mês', 'Trips em cada mês.', list, Math.max(6, list.length), width,
+    (m) => [monthShort.format(fromKey(`${m.key}-01`))[0].toUpperCase(), m.key.slice(2, 4)],
+    (m) => monthYear.format(fromKey(`${m.key}-01`)));
 }
 
 /* ---------- MyP e Eu ---------- */
@@ -233,11 +263,13 @@ function weekPanel(rows, width) {
 
 let shownMonth = null;
 
-function calendarPanel(rows, today, thumbOf) {
+function calendarPanel(rows, thumbOf) {
   const byKey = new Map(rows.map((r) => [r.key, r]));
   const top = Math.max(...rows.map((r) => r.total));
   const firstMonth = rows[0].key.slice(0, 7);
-  const lastMonth = today.slice(0, 7);
+  const lastMonth = rows.at(-1).key.slice(0, 7);
+  // Ao trocar de ano, o mês que estava aberto pode já não existir.
+  if (shownMonth && (shownMonth < firstMonth || shownMonth > lastMonth)) shownMonth = null;
   const title = h('span', { ariaLive: 'polite' });
   const grid = h('div', { className: 'cal' });
   const step = (n) => {
@@ -281,14 +313,16 @@ function calendarPanel(rows, today, thumbOf) {
 
 /* ---------- Recordes ---------- */
 
-function recordsPanel(rows) {
+function recordsPanel(rows, closed) {
   const { best, bestMyp, bestEu, longest, current } = records(rows);
   const short = date({ day: 'numeric', month: 'short' });
   const when = (row) => (row ? short.format(fromKey(row.key)).replace('.', '') : 'ainda nenhum');
   const item = (value, name, detail, className = '') => h('div', { className }, h('dd', { textContent: value }), h('dt', {}, name, h('small', { textContent: detail })));
   return panel('Recordes', h('dl', { className: 'trio' },
     item(best.total, 'Melhor dia', when(best)),
-    item(current, 'Seguidos', current === 1 ? 'dia, agora' : 'dias, agora'),
+    closed
+      ? item(rows.filter((r) => r.times).length, 'Dias', 'com Times')
+      : item(current, 'Seguidos', current === 1 ? 'dia, agora' : 'dias, agora'),
     item(longest, 'Máximo', longest === 1 ? 'dia seguido' : 'dias seguidos')),
   h('dl', { className: 'trio solo' },
     item(bestMyp?.myp ?? 0, 'Recorde MyP', when(bestMyp), 'k-myp'),
@@ -303,7 +337,8 @@ const memoryPanel = () => h('section', { className: 'panel memory', id: 'memory'
     h('span', {}, h('b', { id: 'memory-title' }), h('small', { id: 'memory-caption' }))),
   h('button', { type: 'button', className: 'quiet', id: 'memory-other', textContent: 'Outra memória' }));
 
-export function renderDashboard(host, rows, today, thumbOf) {
+// closed: um ano anterior, já sem previsão nem "agora".
+export function renderDashboard(host, rows, closed, thumbOf) {
   if (!rows.some((r) => r.total)) {
     host.replaceChildren(h('p', { className: 'lead', textContent: 'Os gráficos aparecem aqui assim que registares o primeiro dia.' }));
     return;
@@ -311,12 +346,10 @@ export function renderDashboard(host, rows, today, thumbOf) {
   // 32 = espaço interior do painel, dos dois lados.
   const width = Math.max(220, host.clientWidth - 32);
   host.replaceChildren(...[
-    forecastPanel(rows, width),
-    memoryPanel(),
-    daysPanel(rows, width),
+    ...(closed ? [totalsPanel(rows), monthsPanel(rows, width)] : [forecastPanel(rows, width), memoryPanel(), daysPanel(rows, width)]),
     sharePanel(rows[rows.length - 1]),
     weekPanel(rows, width),
-    calendarPanel(rows, today, thumbOf),
-    recordsPanel(rows),
+    calendarPanel(rows, thumbOf),
+    recordsPanel(rows, closed),
   ].filter(Boolean));
 }
