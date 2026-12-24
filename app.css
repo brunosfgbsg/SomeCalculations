@@ -121,6 +121,42 @@ h1 {
 .has-cover .times { margin-top: 10px; }
 .has-cover .stats { margin-top: 14px; }
 
+/* Telemóvel dobrável aberto, ao alto: capa mais alta e pétalas um pouco mais pequenas, para caber tudo. */
+@media (min-width: 600px) and (min-height: 780px) and (orientation: portrait) {
+  .has-cover .cover { height: calc(296px + env(safe-area-inset-top)); }
+  .has-cover #day-title { margin-top: 164px; }
+  .has-cover .petals { width: 380px; margin-inline: auto; }
+  .has-cover .petal { aspect-ratio: 1 / 1.04; }
+}
+
+/* Aberto na horizontal: a foto fica à esquerda, com a data, e os controlos à direita. */
+@media (min-width: 800px) and (min-height: 560px) and (orientation: landscape) {
+  .has-cover { --photo: 46vw; --column: min(440px, 54vw - 120px); --edge: calc((54vw - 60px - var(--column)) / 2); }
+  .has-cover .cover {
+    inset: 0 auto var(--nav) 0;
+    width: var(--photo);
+    height: auto;
+    transform: none !important;
+    -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent);
+    mask-image: linear-gradient(90deg, #000 88%, transparent);
+  }
+  /* A margem direita deixa livre o canto onde o iPhone põe as horas. */
+  .has-cover .top { padding-left: calc(28px + env(safe-area-inset-left)); }
+  .has-cover .top, .has-cover main { padding-right: calc(60px + var(--edge)); }
+  .has-cover main { padding-left: calc(var(--photo) + var(--edge)); padding-bottom: 12px; }
+  .has-cover .status { color: var(--soft); text-shadow: none; }
+  .has-cover #day-title {
+    position: fixed;
+    left: calc(28px + env(safe-area-inset-left));
+    bottom: calc(var(--nav) + 24px);
+    width: calc(var(--photo) - 48px);
+    margin: 0;
+    white-space: normal;
+  }
+  .has-cover .week { margin-top: 0; }
+  .has-cover .petal { aspect-ratio: 1 / 1.04; }
+}
+
 .cover-frame {
   position: relative;
   aspect-ratio: 390 / 224;

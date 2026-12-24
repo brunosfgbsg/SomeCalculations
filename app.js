@@ -9,7 +9,7 @@ import {
   SyncError, checkRepo, deletePhoto, downloadPhoto, readFile, syncOnce, unlock, uploadPhoto,
 } from './github.js';
 import {
-  allThumbs, drag, forgetKey, frame, getPhoto, hasPhoto, loadKey, photoKeys, putPhoto, putThumb, removePhoto, saveKey, shrink, thumbnail,
+  adapt, allThumbs, drag, forgetKey, frame, getPhoto, hasPhoto, loadKey, photoKeys, putPhoto, putThumb, removePhoto, saveKey, shrink, thumbnail,
 } from './photos.js';
 import { ENCRYPTED, deriveKey, newLock } from './vault.js';
 import { VERSION } from './version.js';
@@ -483,6 +483,17 @@ function toggleCover() {
   document.body.classList.toggle('has-cover', Boolean(cover.url) && !$('view-dia').hidden);
 }
 
+// Nas Definições vê-se o enquadramento escolhido; no ecrã Dia adapta-se à forma da capa.
+const coverImage = document.querySelector('.cover img');
+function showCover(position) {
+  frame(document.querySelector('.cover-frame img'), position);
+  const { clientWidth: w, clientHeight: h, naturalWidth: nw, naturalHeight: nh } = coverImage;
+  frame(coverImage, adapt(position, { w, h, nw, nh }));
+}
+// Ao abrir, fechar ou rodar o telemóvel, a capa muda de forma.
+new ResizeObserver(() => showCover(state.cover)).observe($('cover'));
+coverImage.addEventListener('load', () => showCover(state.cover));
+
 async function renderCover() {
   const id = state.cover.value;
   if (cover.id !== id) {
@@ -498,7 +509,7 @@ async function renderCover() {
     }
   }
   const shown = Boolean(cover.url);
-  for (const image of document.querySelectorAll('.cover img, .cover-frame img')) frame(image, state.cover);
+  showCover(state.cover);
   $('cover-edit').hidden = !shown;
   $('cover-remove').hidden = !shown;
   $('cover-pick').textContent = shown ? 'Trocar a foto' : 'Escolher foto';
@@ -566,7 +577,7 @@ $('cover-remove').addEventListener('click', () => {
 
 // Enquanto se arrasta só muda a imagem; grava-se uma vez, no fim.
 const preview = (position) => {
-  for (const image of document.querySelectorAll('.cover img, .cover-frame img')) frame(image, position);
+  showCover(position);
 };
 $('cover-zoom').addEventListener('input', () => preview({ ...state.cover, zoom: Number($('cover-zoom').value) }));
 $('cover-zoom').addEventListener('change', () => edit(setCover(state, { zoom: Number($('cover-zoom').value) })));

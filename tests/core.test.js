@@ -5,6 +5,7 @@ import { addDays, addPast, buildRows, byMonth, byWeekday, changeDay, changeTimes
 import { nextVersion } from '../scripts/bump.js';
 import { buildSheet, buildWorkbook } from '../excel.js';
 import { readWorkbook } from '../importar.js';
+import { adapt } from '../photos.js';
 import { syncOnce } from '../github.js';
 import { deriveKey, newLock, open, seal } from '../vault.js';
 
@@ -261,4 +262,19 @@ test('versões', () => {
 test('todos os ficheiros guardados para uso offline existem', () => {
   const list = read('sw.js').match(/FILES = \[([\s\S]*?)\]/)[1].match(/'([^']+)'/g).map((f) => f.slice(1, -1));
   for (const f of list) if (f !== './') assert.ok(existsSync(new URL(`../${f}`, import.meta.url)), f);
+});
+
+test('a capa adapta-se a ecrãs largos e ao alto sem mudar nos telemóveis', () => {
+  const cover = { x: .47, y: .62, zoom: 1.4 };
+  const photo = { nw: 1600, nh: 1067 };
+  assert.deepEqual(adapt(cover, { w: 390, h: 224, ...photo }), cover);
+  assert.deepEqual(adapt(cover, { w: 466, h: 224, ...photo }), cover);
+  // Larga: o topo do que se vê é o topo do que se escolheu.
+  const topOf = ({ y, zoom }, w, h) => y * (photo.nh - h / (Math.max(w / photo.nw, h / photo.nh) * zoom));
+  const wide = adapt(cover, { w: 669, h: 296, ...photo });
+  assert.ok(Math.abs(topOf(wide, 669, 296) - topOf(cover, 390, 224)) < 1e-6);
+  // Ao alto: vê-se a altura toda da foto.
+  const tall = adapt(cover, { w: 437, h: 575, ...photo });
+  assert.equal(tall.zoom, 1);
+  assert.ok(tall.x > .4 && tall.x < .55);
 });

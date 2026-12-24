@@ -111,6 +111,28 @@ export function frame(image, { x, y, zoom }) {
 }
 
 // Nova posição depois de arrastar a foto dx, dy píxeis dentro da moldura.
+// O enquadramento é escolhido numa moldura com a forma da capa de um telemóvel fechado. Noutras formas adapta-se:
+// numa capa muito larga guarda a parte de cima do que se escolheu, onde costumam estar as caras;
+// numa capa ao alto mostra a altura toda da foto, à volta do centro escolhido.
+const FRAME = { w: 390, h: 224 };
+export function adapt({ x, y, zoom }, { w, h, nw, nh }) {
+  const ratio = w / h;
+  if (!nw || !h || (ratio > 1.2 && ratio < 2.2)) return { x, y, zoom };
+  const chosen = Math.max(FRAME.w / nw, FRAME.h / nh) * zoom;
+  const box = { w: FRAME.w / chosen, h: FRAME.h / chosen };
+  const left = x * (nw - box.w);
+  const top = y * (nh - box.h);
+  const cover = Math.max(w / nw, h / nh);
+  const wide = ratio >= 2.2;
+  const scale = wide ? Math.max(cover, w / box.w) : cover;
+  const at = (start, spare) => (spare < 1e-6 ? .5 : Math.min(1, Math.max(0, start / spare)));
+  return {
+    x: at(left + (box.w - w / scale) / 2, nw - w / scale),
+    y: at(wide ? top : top + (box.h - h / scale) / 2, nh - h / scale),
+    zoom: scale / cover,
+  };
+}
+
 export function drag(image, { x, y, zoom }, dx, dy) {
   const { clientWidth: w, clientHeight: h, naturalWidth, naturalHeight } = image;
   const scale = Math.max(w / naturalWidth, h / naturalHeight) * zoom;
