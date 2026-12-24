@@ -233,7 +233,7 @@ function weekPanel(rows, width) {
 
 let shownMonth = null;
 
-function calendarPanel(rows, today) {
+function calendarPanel(rows, today, thumbOf) {
   const byKey = new Map(rows.map((r) => [r.key, r]));
   const top = Math.max(...rows.map((r) => r.total));
   const firstMonth = rows[0].key.slice(0, 7);
@@ -262,8 +262,13 @@ function calendarPanel(rows, today) {
     for (let k = first; k.startsWith(month); k = addDays(k, 1)) {
       const row = byKey.get(k);
       const level = row?.total ? Math.ceil((row.total / top) * 5) : 0;
-      const cell = h('button', { type: 'button', className: `l${level}`, textContent: Number(k.slice(8)), disabled: !row });
+      const cell = h('button', { type: 'button', className: `l${level}`, disabled: !row }, h('b', { textContent: Number(k.slice(8)) }));
       cell.setAttribute('aria-label', `Abrir ${dayMonth.format(fromKey(k))}, ${plural(row?.total ?? 0, 'trip', 'trips')}`);
+      const thumb = thumbOf(k);
+      if (thumb) {
+        cell.classList.add('photo');
+        cell.prepend(h('img', { src: thumb, alt: '' }));
+      }
       cell.dataset.day = k;
       cells.push(cell);
     }
@@ -290,7 +295,15 @@ function recordsPanel(rows) {
     item(bestEu?.eu ?? 0, 'Recorde Eu', when(bestEu), 'k-eu')));
 }
 
-export function renderDashboard(host, rows, today) {
+// A foto e o texto são preenchidos pela app, que as vai buscar ao telemóvel.
+const memoryPanel = () => h('section', { className: 'panel memory', id: 'memory', hidden: true },
+  h('h2', { textContent: 'Memória' }),
+  h('button', { type: 'button', className: 'memory-open', id: 'memory-open' },
+    h('img', { id: 'memory-image', alt: '' }),
+    h('span', {}, h('b', { id: 'memory-title' }), h('small', { id: 'memory-caption' }))),
+  h('button', { type: 'button', className: 'quiet', id: 'memory-other', textContent: 'Outra memória' }));
+
+export function renderDashboard(host, rows, today, thumbOf) {
   if (!rows.some((r) => r.total)) {
     host.replaceChildren(h('p', { className: 'lead', textContent: 'Os gráficos aparecem aqui assim que registares o primeiro dia.' }));
     return;
@@ -299,10 +312,11 @@ export function renderDashboard(host, rows, today) {
   const width = Math.max(220, host.clientWidth - 32);
   host.replaceChildren(...[
     forecastPanel(rows, width),
+    memoryPanel(),
     daysPanel(rows, width),
     sharePanel(rows[rows.length - 1]),
     weekPanel(rows, width),
-    calendarPanel(rows, today),
+    calendarPanel(rows, today, thumbOf),
     recordsPanel(rows),
   ].filter(Boolean));
 }

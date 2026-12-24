@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { addDays, buildRows, byWeekday, changeDay, changeTimes, dayTimes, forecast, emptyState, merge, parseState, records, serialize, setCover, setStart, summarize, upgradeLocal } from '../core.js';
+import { addDays, buildRows, byWeekday, changeDay, changeTimes, dayTimes, forecast, emptyState, merge, parseState, photoNames, records, serialize, setCover, setPhoto, setStart, summarize, upgradeLocal } from '../core.js';
 import { nextVersion } from '../scripts/bump.js';
 import { buildSheet } from '../excel.js';
 import { syncOnce } from '../github.js';
@@ -154,6 +154,21 @@ test('a capa sincroniza à parte e não altera os dados de quem não a usa', () 
   assert.equal(serialize(parseState(JSON.parse(serialize(a)))), serialize(a));
   const bad = parseState({ schema: 2, days: {}, cover: { value: '../dados', t: 5 } });
   assert.equal(bad.cover.value, '');
+});
+
+test('cada dia tem uma foto, e a mais recente ganha', () => {
+  const [d1, d2] = ['2026-12-22', '2026-12-23'];
+  const base = changeDay(emptyState(), d1, 'eu', 1, 10);
+  assert.ok(!serialize(base).includes('photos'));
+  const a = setPhoto(setCover(base, { value: 'c1' }, 11), d1, 'aa', 20);
+  const b = setPhoto(setPhoto(base, d1, 'bb', 30), d2, 'cc', 31);
+  for (const m of [merge(a, b), merge(b, a)]) assert.deepEqual(photoNames(m), ['capa-c1', 'dia-cc', 'dia-bb']);
+  assert.deepEqual(photoNames(merge(b, setPhoto(b, d2, '', 40))), ['dia-bb']);
+  assert.equal(serialize(parseState(JSON.parse(serialize(b)))), serialize(b));
+  // A v0.0.8 regrava o ficheiro sem as fotos dos dias: quem as tem volta a pô-las.
+  const old = { ...changeDay(b, d2, 'myp', 1, 50), photos: {} };
+  assert.deepEqual(photoNames(merge(old, b)), ['dia-cc', 'dia-bb']);
+  assert.deepEqual(parseState({ schema: 2, days: {}, photos: { [d1]: { value: '../x', t: 1 } } }).photos, {});
 });
 
 test('versões', () => {

@@ -1,6 +1,7 @@
-// Foto de capa: reduzir, guardar no telemóvel (IndexedDB) e enquadrar.
-const STORE = 'fotos';
-const MAX_SIDE = 1600;
+// Fotos: reduzir, guardar no telemóvel (IndexedDB) e enquadrar a capa.
+const PHOTOS = 'fotos';
+const THUMBS = 'miniaturas';
+const THUMB_SIDE = 240;
 
 const done = (request) => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
@@ -8,14 +9,22 @@ const done = (request) => new Promise((resolve, reject) => {
 });
 
 let opening;
-async function table(mode) {
+async function table(name, mode) {
   opening ??= (() => {
-    const request = indexedDB.open('somecalculations', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    return done(request);
+    const request = indexedDB.open('somecalculations', 2);
+    request.onupgradeneeded = () => {
+      for (const store of [PHOTOS, THUMBS]) {
+        if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store);
+      }
+    };
+    return done(request).then((db) => {
+      // Deixa uma versão mais recente da app, aberta noutro lado, mudar a base de dados.
+      db.onversionchange = () => { db.close(); opening = null; };
+      return db;
+    });
   })();
   try {
-    return (await opening).transaction(STORE, mode).objectStore(STORE);
+    return (await opening).transaction(name, mode).objectStore(name);
   } catch (error) {
     // O iPhone pode fechar a base de dados com a app em fundo: abre outra vez no próximo pedido.
     opening = null;
@@ -23,32 +32,66 @@ async function table(mode) {
   }
 }
 
-// Cada registo é { buffer, sent }: a imagem e se já está no GitHub.
-export const getPhoto = async (id) => done((await table('readonly')).get(id));
-export const putPhoto = async (id, photo) => done((await table('readwrite')).put(photo, id));
-export const removePhoto = async (id) => done((await table('readwrite')).delete(id));
-export const photoIds = async () => done((await table('readonly')).getAllKeys());
+const asBlob = (buffer) => new Blob([buffer], { type: 'image/jpeg' });
 
-// Redesenhar a foto deixa de fora tudo o que vinha escondido no ficheiro, incluindo o local onde foi tirada.
-export async function shrink(file) {
-  const url = URL.createObjectURL(file);
+// A v0.0.8 guardava a capa só pelo identificador, sem o prefixo.
+const oldKey = (name) => name.replace(/^capa-/, '');
+
+export async function getPhoto(name) {
+  const photo = await done((await table(PHOTOS, 'readonly')).get(name))
+    ?? await done((await table(PHOTOS, 'readonly')).get(oldKey(name)));
+  return photo ? asBlob(photo.buffer) : null;
+}
+export async function putPhoto(name, buffer) {
+  await done((await table(PHOTOS, 'readwrite')).put({ buffer }, name));
+}
+export async function removePhoto(name) {
+  await done((await table(PHOTOS, 'readwrite')).delete(name));
+  await done((await table(PHOTOS, 'readwrite')).delete(oldKey(name)));
+  await done((await table(THUMBS, 'readwrite')).delete(name));
+}
+export const photoKeys = async () => new Set(await done((await table(PHOTOS, 'readonly')).getAllKeys()));
+export const hasPhoto = (keys, name) => keys.has(name) || keys.has(oldKey(name));
+
+// As miniaturas são pequenas, por isso carregam-se todas de uma vez.
+export async function putThumb(name, buffer) {
+  await done((await table(THUMBS, 'readwrite')).put(buffer, name));
+}
+export async function allThumbs() {
+  const names = await done((await table(THUMBS, 'readonly')).getAllKeys());
+  const buffers = await done((await table(THUMBS, 'readonly')).getAll());
+  return names.map((name, i) => [name, asBlob(buffers[i])]);
+}
+
+async function redraw(blob, size) {
+  const url = URL.createObjectURL(blob);
   try {
     const image = new Image();
     image.src = url;
     await image.decode();
-    const scale = Math.min(1, MAX_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(image.naturalWidth * scale);
-    canvas.height = Math.round(image.naturalHeight * scale);
+    const { naturalWidth: w, naturalHeight: h } = image;
+    const box = size(w, h);
+    canvas.width = box.width;
+    canvas.height = box.height;
     const context = canvas.getContext('2d');
     context.imageSmoothingQuality = 'high';
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise((resolve) => { canvas.toBlob(resolve, 'image/jpeg', .82); });
-    return await blob.arrayBuffer();
+    // Preenche a caixa e corta o que sobra, ao centro.
+    const scale = Math.max(box.width / w, box.height / h);
+    context.drawImage(image, (box.width - w * scale) / 2, (box.height - h * scale) / 2, w * scale, h * scale);
+    const out = await new Promise((resolve) => { canvas.toBlob(resolve, 'image/jpeg', .82); });
+    return await out.arrayBuffer();
   } finally {
     URL.revokeObjectURL(url);
   }
 }
+
+// Redesenhar a foto deixa de fora tudo o que vinha escondido no ficheiro, incluindo o local onde foi tirada.
+export const shrink = (file, side) => redraw(file, (w, h) => {
+  const scale = Math.min(1, side / Math.max(w, h));
+  return { width: Math.round(w * scale), height: Math.round(h * scale) };
+});
+export const thumbnail = (buffer) => redraw(asBlob(buffer), () => ({ width: THUMB_SIDE, height: THUMB_SIDE }));
 
 // x e y vão de 0 a 1 (margem a margem). Com a mesma origem no zoom, a foto nunca deixa espaço vazio.
 export function frame(image, { x, y, zoom }) {

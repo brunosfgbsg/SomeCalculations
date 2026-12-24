@@ -19,8 +19,10 @@ export const addDays = (key, n) => {
 };
 
 export const SCHEMA = 2;
+// O valor de uma foto é o nome do ficheiro, por isso só aceita letras e números. Vazio = sem foto.
+const PHOTO_RE = /^[a-z0-9]{0,40}$/;
 const NO_COVER = { value: '', x: .5, y: .5, zoom: 1, t: 0 };
-export const emptyState = () => ({ schema: SCHEMA, start: { value: DEFAULT_START, t: 0 }, cover: NO_COVER, days: {} });
+export const emptyState = () => ({ schema: SCHEMA, start: { value: DEFAULT_START, t: 0 }, cover: NO_COVER, photos: {}, days: {} });
 
 const count = (v) => (Number.isInteger(v) && v >= 0 && v <= MAX_COUNT ? v : 0);
 const between = (v, min, max, other) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : other);
@@ -37,10 +39,12 @@ export function parseState(raw) {
   if (raw.start && isDateKey(String(raw.start.value))) {
     state.start = { value: raw.start.value, t: stamp(raw.start.t) };
   }
-  // O valor é o nome do ficheiro da foto, por isso só aceita letras e números.
-  if (raw.cover && /^[a-z0-9]{0,40}$/.test(raw.cover.value)) {
+  if (raw.cover && PHOTO_RE.test(raw.cover.value)) {
     const { value, x, y, zoom, t } = raw.cover;
     state.cover = { value, x: between(x, 0, 1, .5), y: between(y, 0, 1, .5), zoom: between(zoom, 1, 3, 1), t: stamp(t) };
+  }
+  for (const [key, photo] of Object.entries(raw.photos ?? {})) {
+    if (isDateKey(key) && PHOTO_RE.test(photo?.value)) state.photos[key] = { value: photo.value, t: stamp(photo.t) };
   }
   for (const [key, day] of Object.entries(raw.days)) {
     if (isDateKey(key) && day && typeof day === 'object') {
@@ -79,11 +83,14 @@ export function serialize(state) {
     // Times só vai no ficheiro se alguém lhe mexeu, para a v0.0.2 continuar a ver os mesmos dados.
     days[key] = { myp, eu, tMyp, tEu, ...(tTimes && { times, tTimes }) };
   }
+  const photos = {};
+  for (const key of Object.keys(state.photos).sort()) photos[key] = { value: state.photos[key].value, t: state.photos[key].t };
   const { value, x, y, zoom, t } = state.cover;
   return JSON.stringify({
     schema: SCHEMA,
     start: { value: state.start.value, t: state.start.t },
     ...(t && { cover: { value, x, y, zoom, t } }),
+    ...(Object.keys(photos).length && { photos }),
     days,
   }, null, 1);
 }
@@ -96,6 +103,9 @@ export function merge(a, b) {
   const out = emptyState();
   out.start = newer(a.start, b.start);
   out.cover = newer(a.cover, b.cover);
+  for (const key of new Set([...Object.keys(a.photos), ...Object.keys(b.photos)])) {
+    out.photos[key] = newer(a.photos[key] ?? b.photos[key], b.photos[key] ?? a.photos[key]);
+  }
   for (const key of new Set([...Object.keys(a.days), ...Object.keys(b.days)])) {
     const x = getDay(a, key);
     const y = getDay(b, key);
@@ -143,6 +153,17 @@ export const setStart = (state, value, now = Date.now()) =>
 
 export const setCover = (state, change, now = Date.now()) =>
   ({ ...state, cover: { ...state.cover, ...change, t: Math.max(now, state.cover.t + 1) } });
+
+// value vazio retira a foto do dia.
+export const setPhoto = (state, key, value, now = Date.now()) =>
+  ({ ...state, photos: { ...state.photos, [key]: { value, t: Math.max(now, (state.photos[key]?.t ?? 0) + 1) } } });
+
+// Nome de cada foto em uso, no telemóvel e no repositório: a capa primeiro e depois os dias, do mais recente para trás.
+export const photoName = (state, key) => (state.photos[key]?.value ? `dia-${state.photos[key].value}` : '');
+export const photoNames = (state) => [
+  state.cover.value && `capa-${state.cover.value}`,
+  ...Object.keys(state.photos).sort().reverse().map((key) => photoName(state, key)),
+].filter(Boolean);
 
 // O início nunca esconde registos anteriores à data escolhida.
 export function firstDay(state, today) {

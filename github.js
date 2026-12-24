@@ -90,7 +90,7 @@ export async function syncOnce(cfg, getLocal, setLocal) {
 
 /* ---------- Fotos ---------- */
 
-const photoPath = (id) => `/contents/fotos/capa-${id}.jpg`;
+const photoPath = (name) => `/contents/fotos/${name}.jpg`;
 
 function toBase64(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -99,10 +99,10 @@ function toBase64(buffer) {
   return btoa(text);
 }
 
-export async function uploadPhoto(cfg, id, buffer) {
+export async function uploadPhoto(cfg, name, buffer) {
   const body = JSON.stringify({ message: 'Sincronizar foto', content: toBase64(buffer) });
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await call(cfg, photoPath(id), { method: 'PUT', body });
+    const res = await call(cfg, photoPath(name), { method: 'PUT', body });
     // 422: já lá está um ficheiro com este nome, que só pode ser esta foto.
     if (res.ok || res.status === 422) return;
     if (res.status !== 409) throw new SyncError(`Não consegui guardar a foto (erro ${res.status}).`);
@@ -111,18 +111,18 @@ export async function uploadPhoto(cfg, id, buffer) {
 }
 
 // null = o outro telemóvel ainda não acabou de a enviar.
-export async function downloadPhoto(cfg, id) {
-  const res = await call(cfg, photoPath(id), { accept: 'application/vnd.github.raw+json' });
+export async function downloadPhoto(cfg, name) {
+  const res = await call(cfg, photoPath(name), { accept: 'application/vnd.github.raw+json' });
   if (res.status === 404) return null;
   if (!res.ok) throw new SyncError(`Não consegui ir buscar a foto (erro ${res.status}).`);
   return res.arrayBuffer();
 }
 
 // Devolve true quando a foto já não está no repositório.
-export async function deletePhoto(cfg, id) {
-  const res = await call(cfg, photoPath(id));
+export async function deletePhoto(cfg, name) {
+  const res = await call(cfg, photoPath(name));
   if (res.status === 404) return true;
   if (!res.ok) return false;
   const { sha } = await res.json();
-  return (await call(cfg, photoPath(id), { method: 'DELETE', body: JSON.stringify({ message: 'Retirar foto', sha }) })).ok;
+  return (await call(cfg, photoPath(name), { method: 'DELETE', body: JSON.stringify({ message: 'Retirar foto', sha }) })).ok;
 }

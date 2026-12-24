@@ -1,16 +1,18 @@
 import {
   addDays, autoTimes, buildRows, changeDay, changeTimes, dayTimes, emptyState, firstDay, fromKey, getDay, isDateKey,
-  serialize, setCover, setStart, summarize, toKey, upgradeLocal,
+  photoName, photoNames, serialize, setCover, setPhoto, setStart, summarize, toKey, upgradeLocal,
 } from './core.js';
 import { renderDashboard } from './charts.js';
 import { buildWorkbook } from './excel.js';
 import { SyncError, checkRepo, deletePhoto, downloadPhoto, syncOnce, uploadPhoto } from './github.js';
-import { drag, frame, getPhoto, photoIds, putPhoto, removePhoto, shrink } from './photos.js';
+import {
+  allThumbs, drag, frame, getPhoto, hasPhoto, photoKeys, putPhoto, putThumb, removePhoto, shrink, thumbnail,
+} from './photos.js';
 import { VERSION } from './version.js';
 
 const $ = (id) => document.getElementById(id);
 const main = document.querySelector('main');
-const KEYS = { data: 'sc.dados', synced: 'sc.sincronizado', config: 'sc.github' };
+const KEYS = { data: 'sc.dados', synced: 'sc.sincronizado', config: 'sc.github', send: 'sc.fotosPorEnviar', trash: 'sc.fotosPorApagar' };
 const NAMES = { myp: 'MyP', eu: 'Eu', times: 'Times' };
 const VIEWS = ['dia', 'dashboard', 'historico', 'definicoes'];
 
@@ -34,6 +36,11 @@ let selected = today;
 let config = JSON.parse(localStorage.getItem(KEYS.config) ?? 'null');
 let sync = { busy: false, again: false, error: null, at: 0 };
 
+// Listas de nomes de fotos com trabalho por fazer no GitHub.
+const list = (key) => JSON.parse(localStorage.getItem(key) ?? '[]');
+const listAdd = (key, names) => names.length && localStorage.setItem(key, JSON.stringify([...new Set([...list(key), ...names])]));
+const listRemove = (key, name) => localStorage.setItem(key, JSON.stringify(list(key).filter((n) => n !== name)));
+
 const isSynced = () => localStorage.getItem(KEYS.synced) === serialize(state);
 
 function store(next) {
@@ -44,6 +51,9 @@ function store(next) {
     $('status').textContent = 'Não guardado: sem espaço';
     return false;
   }
+  // Uma foto que deixou de ser usada, aqui ou no outro telemóvel, fica marcada para sair dos dois lados.
+  const used = new Set(photoNames(next));
+  listAdd(KEYS.trash, photoNames(state).filter((name) => !used.has(name)));
   state = next;
   return true;
 }
@@ -105,15 +115,32 @@ function renderDay(summary) {
   $('value-times').textContent = times;
   $('times-note').textContent = times === autoTimes(day) ? 'automático' : 'alterado';
   document.querySelector('.minus[data-field=times][data-delta="-1"]').disabled = times === autoTimes(day);
+  renderDayPhoto(times);
   $('stat-tt').textContent = stat(summary.tripsPerTime);
   $('stat-td').textContent = stat(summary.timesPerDay);
   $('stat-pd').textContent = stat(summary.tripsPerDay);
+}
+
+// Miniatura que abre a foto, ou um + que leva ao dia a que ela falta.
+function photoButton(row) {
+  const name = photoName(state, row.key);
+  if (!name && !row.times) return '';
+  const label = longDate.format(fromKey(row.key));
+  const button = el('button', { type: 'button', className: name ? 'mini' : 'mini missing', textContent: name ? '' : '+' });
+  button.setAttribute('aria-label', name ? `Ver a foto de ${label}` : `Juntar a foto de ${label}`);
+  if (name) {
+    button.dataset.photo = row.key;
+    if (thumbs.has(name)) button.append(el('img', { src: thumbs.get(name), alt: '' }));
+  } else button.dataset.day = row.key;
+  return button;
 }
 
 function renderHistory(rows, summary) {
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   $('history-lead').textContent =
     `${plural(summary.trips, 'trip', 'trips')} e ${plural(summary.times, 'time', 'times')} em ${plural(summary.days, 'dia', 'dias')}.`;
+  const missing = rows.filter((row) => row.times && !photoName(state, row.key)).length;
+  $('history-missing').textContent = missing ? `${missing === 1 ? 'Falta a foto de 1 dia' : `Faltam as fotos de ${missing} dias`}. Toca em + para a juntar.` : '';
 
   const months = new Map();
   for (const row of [...rows].reverse()) {
@@ -121,7 +148,7 @@ function renderHistory(rows, summary) {
     if (!months.has(month)) months.set(month, []);
     months.get(month).push(row);
   }
-  const heads = ['Dia', 'MyP', 'Eu', 'Total', 'Tot MyP', 'Tot Eu', 'Times'];
+  const heads = ['Dia', 'MyP', 'Eu', 'Total', 'Tot MyP', 'Tot Eu', 'Times', 'Foto'];
   $('history').replaceChildren(...[...months.values()].map((list) => el('table', {},
     el('caption', { textContent: capital(monthName.format(fromKey(list[0].key))) }),
     el('thead', {}, el('tr', {}, ...heads.map((h) => el('th', { scope: 'col', textContent: h })))),
@@ -135,7 +162,8 @@ function renderHistory(rows, summary) {
       open.dataset.day = row.key;
       const cell = (value, sum) => el('td', { textContent: value, className: value === 0 ? 'zero' : sum ? 'sum' : '' });
       return el('tr', {}, el('th', { scope: 'row' }, open),
-        cell(row.myp), cell(row.eu), cell(row.total, true), cell(row.totMyp), cell(row.totEu), cell(row.times));
+        cell(row.myp), cell(row.eu), cell(row.total, true), cell(row.totMyp), cell(row.totEu), cell(row.times),
+        el('td', {}, photoButton(row)));
     })))));
 }
 
@@ -145,6 +173,7 @@ function renderSync() {
     if (sync.error?.offline || !navigator.onLine) label = 'Sem rede, guardado aqui';
     else if (sync.error) label = 'Sincronização com erro';
     else if (!isSynced()) label = 'A sincronizar…';
+    else if (list(KEYS.send).length) label = 'A enviar fotos…';
     else label = 'Sincronizado';
   }
   $('status').textContent = label;
@@ -160,7 +189,8 @@ function renderSync() {
 
 // Os gráficos precisam da largura real, por isso só se desenham à vista.
 function drawDashboard() {
-  if (!$('view-dashboard').hidden) renderDashboard($('dashboard'), buildRows(state, today), today);
+  if (!$('view-dashboard').hidden) renderDashboard($('dashboard'), buildRows(state, today), today, (key) => thumbs.get(photoName(state, key)) ?? '');
+  if (!$('view-dashboard').hidden) renderMemory();
 }
 
 function render() {
@@ -193,6 +223,7 @@ function showView(focus = true) {
   toggleCover();
   // A animação de entrada corre só ao abrir o separador, não a cada sincronização.
   $('dashboard').classList.add('enter');
+  memory.key = '';
   drawDashboard();
   setTimeout(() => $('dashboard').classList.remove('enter'), 1500);
   if (focus) {
@@ -241,7 +272,7 @@ async function runSync() {
     if (!(error instanceof SyncError)) console.error(error);
     sync.error = error instanceof SyncError ? error : new SyncError('A sincronização falhou. A app tenta de novo mais tarde.');
   }
-  const more = sync.again || (!sync.error && !isSynced());
+  const more = sync.again || (!sync.error && (!isSynced() || list(KEYS.send).length > 0));
   sync.busy = false;
   if (config !== current) sync.error = null;
   renderSync();
@@ -274,9 +305,9 @@ $('sync-form').addEventListener('submit', async (event) => {
     config = { repo, token };
     localStorage.setItem(KEYS.config, JSON.stringify(config));
     $('token').value = '';
-    // Pode ser outro repositório, que ainda não tem a foto.
-    const photo = state.cover.value && await getPhoto(state.cover.value);
-    if (photo) await putPhoto(state.cover.value, { ...photo, sent: false });
+    // Pode ser outro repositório, que ainda não tem as fotos.
+    const local = await photoKeys();
+    listAdd(KEYS.send, photoNames(state).filter((name) => hasPhoto(local, name)));
     await runSync();
   } catch (error) {
     $('sync-note').textContent = error.message;
@@ -303,7 +334,6 @@ $('disconnect').addEventListener('click', () => {
 /* ---------- Foto de capa ---------- */
 
 let cover = { id: '', url: '' }; // a foto que está no ecrã
-let adding = ''; // a que está a ser guardada, para a limpeza não a apagar
 
 function toggleCover() {
   document.body.classList.toggle('has-cover', Boolean(cover.url) && !$('view-dia').hidden);
@@ -312,12 +342,12 @@ function toggleCover() {
 async function renderCover() {
   const id = state.cover.value;
   if (cover.id !== id) {
-    const photo = id ? await getPhoto(id).catch(() => null) : null;
+    const photo = id ? await getPhoto(`capa-${id}`).catch(() => null) : null;
     // Entretanto pode ter mudado, ou outra chamada já a pode ter mostrado.
     if (state.cover.value !== id || cover.id === id) return;
     if (cover.url) URL.revokeObjectURL(cover.url);
     // Sem a foto ainda no telemóvel, o id fica vazio para voltar a tentar.
-    cover = photo ? { id, url: URL.createObjectURL(new Blob([photo.buffer], { type: 'image/jpeg' })) } : { id: '', url: '' };
+    cover = photo ? { id, url: URL.createObjectURL(photo) } : { id: '', url: '' };
     for (const image of document.querySelectorAll('.cover img, .cover-frame img')) {
       if (cover.url) image.src = cover.url;
       else image.removeAttribute('src');
@@ -333,24 +363,34 @@ async function renderCover() {
   toggleCover();
 }
 
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+// Uma foto de cada vez. Se entretanto houver números por sincronizar, param e continuam a seguir.
 async function syncPhotos(current) {
-  const id = state.cover.value;
-  if (id) {
-    const photo = await getPhoto(id);
-    if (!photo) {
-      const buffer = await downloadPhoto(current, id);
-      if (buffer) {
-        await putPhoto(id, { buffer, sent: true });
-        renderCover();
-      }
-    } else if (!photo.sent) {
-      await uploadPhoto(current, id, photo.buffer);
-      await putPhoto(id, { ...photo, sent: true });
+  const waiting = () => config !== current || !isSynced();
+  const local = await photoKeys();
+  for (const name of photoNames(state)) {
+    if (waiting()) return;
+    if (!hasPhoto(local, name)) {
+      const buffer = await downloadPhoto(current, name);
+      if (!buffer) continue;
+      if (name.startsWith('dia-')) await addThumb(name, buffer);
+      await putPhoto(name, buffer);
+      render();
+    } else if (list(KEYS.send).includes(name)) {
+      const photo = await getPhoto(name);
+      await uploadPhoto(current, name, await photo.arrayBuffer());
+      listRemove(KEYS.send, name);
+      renderSync();
     }
   }
-  // As fotos que este telemóvel teve e já não são a capa saem dos dois lados.
-  for (const old of await photoIds()) {
-    if (old !== state.cover.value && old !== adding && await deletePhoto(current, old)) await removePhoto(old);
+  for (const name of list(KEYS.trash)) {
+    if (waiting()) return;
+    if (await deletePhoto(current, name)) {
+      await removePhoto(name);
+      listRemove(KEYS.send, name);
+      listRemove(KEYS.trash, name);
+    }
   }
 }
 
@@ -363,16 +403,15 @@ $('cover-file').addEventListener('change', async () => {
   $('cover-pick').disabled = true;
   note.textContent = 'A preparar a foto…';
   try {
-    const buffer = await shrink(file);
-    adding = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-    await putPhoto(adding, { buffer, sent: false });
-    edit(setCover(state, { value: adding, x: .5, y: .5, zoom: 1 }));
+    const id = newId();
+    await putPhoto(`capa-${id}`, await shrink(file, 1600));
+    listAdd(KEYS.send, [`capa-${id}`]);
+    edit(setCover(state, { value: id, x: .5, y: .5, zoom: 1 }));
     note.textContent = '';
   } catch (error) {
     console.error(error);
     note.textContent = 'Não consegui usar essa foto. Experimenta outra.';
   } finally {
-    adding = '';
     $('cover-pick').disabled = false;
   }
 });
@@ -411,6 +450,148 @@ for (const type of ['pointerup', 'pointercancel']) {
 
 // Se o Dia deslizar, a foto acompanha a data.
 main.addEventListener('scroll', () => { $('cover').style.transform = `translateY(${-main.scrollTop}px)`; }, { passive: true });
+
+/* ---------- Uma foto por dia ---------- */
+
+const thumbs = new Map(); // nome da foto → endereço da miniatura
+
+async function addThumb(name, buffer) {
+  const small = await thumbnail(buffer);
+  await putThumb(name, small);
+  thumbs.set(name, URL.createObjectURL(new Blob([small], { type: 'image/jpeg' })));
+}
+
+function renderDayPhoto(times) {
+  const name = photoName(state, selected);
+  $('moment').hidden = !times || Boolean(name);
+  $('moment-text').textContent = 'Falta a foto deste dia';
+  $('moment-open').hidden = !name;
+  $('moment-open').dataset.photo = selected;
+  const image = $('moment-image');
+  image.hidden = !thumbs.has(name);
+  if (thumbs.has(name)) image.src = thumbs.get(name);
+}
+
+let photoDay = ''; // o dia a que se está a juntar a foto
+const pickPhoto = (input, key) => {
+  photoDay = key;
+  $(input).click();
+};
+$('moment-take').addEventListener('click', () => pickPhoto('photo-camera', selected));
+$('moment-choose').addEventListener('click', () => pickPhoto('photo-gallery', selected));
+
+for (const input of [$('photo-camera'), $('photo-gallery')]) {
+  input.addEventListener('change', async () => {
+    const [file] = input.files;
+    const key = photoDay;
+    input.value = '';
+    if (!file || !key) return;
+    const note = $('viewer').open ? $('viewer-caption') : $('moment-text');
+    note.textContent = 'A guardar a foto…';
+    try {
+      const id = newId();
+      const name = `dia-${id}`;
+      const buffer = await shrink(file, 1280);
+      await addThumb(name, buffer);
+      await putPhoto(name, buffer);
+      listAdd(KEYS.send, [name]);
+      edit(setPhoto(state, key, id));
+      $('announce').textContent = 'Foto guardada.';
+      if ($('viewer').open) showPhoto(key);
+    } catch (error) {
+      console.error(error);
+      note.textContent = 'Não consegui usar essa foto. Tenta outra.';
+    }
+  });
+}
+
+/* Ver em ecrã inteiro */
+
+const viewer = { key: '', url: '' };
+const photoDays = () => Object.keys(state.photos).filter((key) => photoName(state, key)).sort();
+const caption = (key) => {
+  const day = getDay(state, key);
+  return `MyP ${day.myp}, Eu ${day.eu}, Times ${dayTimes(day)}`;
+};
+
+async function showPhoto(key) {
+  viewer.key = key;
+  const name = photoName(state, key);
+  const days = photoDays();
+  $('viewer-title').textContent = capital(longDate.format(fromKey(key)));
+  $('viewer-caption').textContent = caption(key);
+  $('viewer-prev').disabled = key === days[0];
+  $('viewer-next').disabled = key === days[days.length - 1];
+  $('viewer-remove').textContent = 'Tirar';
+  if (!$('viewer').open) $('viewer').showModal();
+  const photo = await getPhoto(name).catch(() => null);
+  if (viewer.key !== key) return;
+  if (viewer.url) URL.revokeObjectURL(viewer.url);
+  viewer.url = photo ? URL.createObjectURL(photo) : '';
+  $('viewer-image').hidden = !photo;
+  if (photo) $('viewer-image').src = viewer.url;
+  else $('viewer-caption').textContent = 'Esta foto ainda está a chegar do outro telemóvel.';
+}
+
+const stepPhoto = (n) => {
+  const days = photoDays();
+  const next = days[days.indexOf(viewer.key) + n];
+  if (next) showPhoto(next);
+};
+$('viewer-prev').addEventListener('click', () => stepPhoto(-1));
+$('viewer-next').addEventListener('click', () => stepPhoto(1));
+$('viewer-close').addEventListener('click', () => $('viewer').close());
+$('viewer-change').addEventListener('click', () => pickPhoto('photo-gallery', viewer.key));
+// Pede um segundo toque, porque a foto sai dos dois telemóveis.
+$('viewer-remove').addEventListener('click', () => {
+  if ($('viewer-remove').textContent === 'Tirar') {
+    $('viewer-remove').textContent = 'Tirar mesmo?';
+    return;
+  }
+  edit(setPhoto(state, viewer.key, ''));
+  $('viewer').close();
+});
+$('viewer').addEventListener('close', () => {
+  viewer.key = '';
+  $('viewer-image').removeAttribute('src');
+  if (viewer.url) URL.revokeObjectURL(viewer.url);
+  viewer.url = '';
+});
+
+/* Memória ao acaso, no Dashboard */
+
+const memory = { key: '', name: '', url: '' };
+
+async function renderMemory() {
+  const ready = photoDays().filter((key) => thumbs.has(photoName(state, key)));
+  const box = $('memory');
+  if (!box) return;
+  box.hidden = !ready.length;
+  if (!ready.length) return;
+  if (!ready.includes(memory.key)) memory.key = ready[Math.floor(Math.random() * ready.length)];
+  const { key } = memory;
+  const name = photoName(state, key);
+  if (memory.name !== name) {
+    const photo = await getPhoto(name).catch(() => null);
+    if (memory.key !== key || memory.name === name) return;
+    if (memory.url) URL.revokeObjectURL(memory.url);
+    memory.url = photo ? URL.createObjectURL(photo) : '';
+    memory.name = photo ? name : '';
+  }
+  // O dashboard pode ter sido redesenhado enquanto a foto carregava.
+  $('memory-open').dataset.photo = key;
+  $('memory-open').setAttribute('aria-label', `Ver a foto de ${longDate.format(fromKey(key))}`);
+  if (memory.url) $('memory-image').src = memory.url;
+  $('memory-title').textContent = capital(longDate.format(fromKey(key)));
+  $('memory-caption').textContent = caption(key);
+  $('memory-other').hidden = ready.length < 2;
+}
+
+function otherMemory() {
+  const others = photoDays().filter((key) => key !== memory.key && thumbs.has(photoName(state, key)));
+  memory.key = others[Math.floor(Math.random() * others.length)] ?? memory.key;
+  renderMemory();
+}
 
 /* ---------- Excel ---------- */
 
@@ -544,6 +725,15 @@ $('banner-update').addEventListener('click', async () => {
 /* ---------- Gestos ---------- */
 
 main.addEventListener('click', (event) => {
+  const photo = event.target.closest('[data-photo]');
+  if (photo) {
+    showPhoto(photo.dataset.photo);
+    return;
+  }
+  if (event.target.closest('#memory-other')) {
+    otherMemory();
+    return;
+  }
   const counter = event.target.closest('[data-delta]');
   if (counter) {
     const { field } = counter.dataset;
@@ -618,6 +808,13 @@ setInterval(() => {
   const wait = sync.error && !sync.error.offline ? 300_000 : 14_000;
   if (Date.now() - sync.at >= wait) runSync();
 }, 15_000);
+
+// Vindo da v0.0.8, a capa pode ainda não ter sido enviada.
+if (localStorage.getItem(KEYS.send) === null) localStorage.setItem(KEYS.send, JSON.stringify(state.cover.value ? [`capa-${state.cover.value}`] : []));
+allThumbs().then((all) => {
+  for (const [name, blob] of all) thumbs.set(name, URL.createObjectURL(blob));
+  if (all.length) render();
+}).catch(console.error);
 
 $('version').textContent = `v${VERSION}`;
 navigator.storage?.persist?.();

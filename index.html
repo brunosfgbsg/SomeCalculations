@@ -49,6 +49,14 @@
         <button class="minus" type="button" data-field="times" data-delta="-1" aria-label="Tirar um a Times">−</button>
         <output id="value-times">0</output>
         <button class="minus" type="button" data-field="times" data-delta="1" aria-label="Juntar um a Times">+</button>
+        <button class="mini" id="moment-open" type="button" aria-label="Ver a foto deste dia"><img id="moment-image" alt="" hidden></button>
+      </div>
+      <div class="moment" id="moment" role="group" aria-labelledby="moment-text" hidden>
+        <p id="moment-text" role="status"></p>
+        <button class="pill" id="moment-take" type="button">Tirar</button>
+        <button class="pill" id="moment-choose" type="button">Galeria</button>
+        <input id="photo-camera" type="file" accept="image/*" capture="environment" hidden>
+        <input id="photo-gallery" type="file" accept="image/jpeg,image/png,image/webp" hidden>
       </div>
       <p class="sr" id="announce" aria-live="polite"></p>
 
@@ -67,6 +75,7 @@
     <section id="view-historico" hidden>
       <h1 tabindex="-1">Histórico</h1>
       <p class="lead" id="history-lead"></p>
+      <p class="note" id="history-missing"></p>
       <div id="history"></div>
     </section>
 
@@ -134,6 +143,21 @@
       </div>
     </section>
   </main>
+
+  <dialog class="viewer" id="viewer" aria-labelledby="viewer-title">
+    <button class="viewer-close" id="viewer-close" type="button" aria-label="Fechar">×</button>
+    <img id="viewer-image" alt="" hidden>
+    <div class="viewer-foot">
+      <h2 id="viewer-title"></h2>
+      <p id="viewer-caption"></p>
+      <div class="viewer-actions">
+        <button id="viewer-prev" type="button" aria-label="Foto anterior">‹</button>
+        <button id="viewer-change" type="button">Trocar</button>
+        <button id="viewer-remove" type="button">Tirar</button>
+        <button id="viewer-next" type="button" aria-label="Foto seguinte">›</button>
+      </div>
+    </div>
+  </dialog>
 
   <div class="banner" id="banner" hidden>
     <span id="banner-text" role="status">Há uma versão nova.</span>

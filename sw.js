@@ -1,4 +1,4 @@
-const VERSION = '0.0.8';
+const VERSION = '0.0.9';
 const PREFIX = 'somecalculations-';
 const CACHE = PREFIX + VERSION;
 const FILES = [
