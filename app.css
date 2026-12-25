@@ -172,8 +172,20 @@ h1 {
 input[type='range'] { min-height: 44px; padding: 0; border: 0; background: none; appearance: auto; accent-color: var(--lip); }
 
 /* Semana */
-.week { display: grid; grid-template-columns: repeat(7, 1fr); margin: 16px -6px 0; }
+/* Desliza na horizontal. Cabem sete dias e um bocadinho do anterior, para se perceber que há mais. */
+.week {
+  display: flex;
+  margin: 16px -6px 0;
+  overflow: auto hidden;
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.week::-webkit-scrollbar { display: none; }
 .day {
+  flex: 0 0 calc(100% / 7.35);
+  scroll-snap-align: end;
   display: grid;
   justify-items: center;
   gap: 1px;
@@ -182,6 +194,9 @@ input[type='range'] { min-height: 44px; padding: 0; border: 0; background: none;
   font-size: 12px;
   color: var(--soft);
 }
+.day:focus-visible { outline-offset: -3px; }
+.month-start { font-weight: 700; color: var(--lip); }
+.day[aria-pressed='true'] .month-start { color: inherit; }
 .day b { font-size: 17px; font-weight: 600; line-height: 1.25; color: var(--ink); }
 .day i { width: 7px; height: 7px; margin-top: 3px; border-radius: 50% 50% 50% 0; border: 1px solid transparent; }
 .day.used i { background: var(--lip); }
@@ -247,7 +262,7 @@ input[type='range'] { min-height: 44px; padding: 0; border: 0; background: none;
 
 .moment {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto;
   align-items: center;
   gap: 8px;
   margin-top: 10px;
@@ -256,11 +271,10 @@ input[type='range'] { min-height: 44px; padding: 0; border: 0; background: none;
   box-shadow: inset 0 0 0 1.5px var(--lip);
 }
 .times .mini { margin-left: 8px; }
-.past { grid-template-columns: 1fr auto; box-shadow: inset 0 0 0 1.5px var(--wine); }
+.past { box-shadow: inset 0 0 0 1.5px var(--wine); }
 .past .pill { background: var(--wine); }
 .moment p { font-size: 15px; font-weight: 600; line-height: 1.25; }
 .pill { min-height: 48px; padding: 0 16px; border-radius: 24px 24px 24px 4px; background: var(--lip); color: #fff; font-size: 15px; font-weight: 600; }
-.pill + .pill { background: var(--wine); }
 .mini { position: relative; display: block; width: 48px; height: 48px; padding: 0; overflow: hidden; border-radius: 50% 50% 50% 8%; background: rgb(87 10 43 / .12); }
 .mini img { display: block; }
 td .mini { width: 38px; height: 38px; margin-left: auto; }
@@ -286,6 +300,12 @@ th:first-child { text-align: left; }
 tbody tr { border-top: 1px solid var(--line); }
 tbody th button { white-space: nowrap; min-height: 46px; width: 100%; padding: 0; text-align: left; font-weight: 600; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; }
 tbody .zero { opacity: .5; }
+/* No Histórico, os dias com Times têm um fundo mais forte. */
+#history table { width: calc(100% + 16px); margin-inline: -8px; }
+#history :is(th, td):first-child { padding-left: 8px; }
+#history :is(th, td):last-child { padding-right: 8px; }
+#history caption { padding-left: 8px; }
+#history .on { background: rgb(194 15 63 / .15); }
 .sum { font-weight: 700; }
 
 /* Dashboard */

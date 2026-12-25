@@ -77,6 +77,7 @@ function edit(next) {
 const format = (options) => new Intl.DateTimeFormat('pt-PT', options);
 const longDate = format({ weekday: 'long', day: 'numeric', month: 'long' });
 const weekday = format({ weekday: 'short' });
+const shortMonth = format({ month: 'short' });
 const monthName = format({ month: 'long', year: 'numeric' });
 const decimals = new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const capital = (s) => s[0].toUpperCase() + s.slice(1);
@@ -88,25 +89,61 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-function renderWeek() {
+// A faixa vai de há dois meses até hoje. Num dia mais antigo, mostra um mês para cada lado.
+const DAYS_BACK = 60;
+function weekRange() {
+  const recent = addDays(today, -DAYS_BACK);
+  let from = selected < recent ? addDays(selected, -DAYS_BACK / 2) : recent;
+  let to = selected < recent ? addDays(selected, DAYS_BACK / 2) : today;
+  if (to > today) to = today;
   const first = firstDay(state, today);
-  const ahead = addDays(selected, 3);
-  const end = ahead > today ? today : ahead;
-  const focused = document.activeElement?.dataset?.day;
-  $('week').replaceChildren(...Array.from({ length: 7 }, (_, i) => {
-    const key = addDays(end, i - 6);
-    const date = fromKey(key);
+  if (from < first) from = first;
+  // Com poucos dias de registos, a faixa aparece na mesma cheia.
+  if (from > addDays(to, -7)) from = addDays(to, -7);
+  return { from, to, first };
+}
+
+let strip = { from: '', to: '', selected: '' };
+
+function renderWeek() {
+  const { from, to, first } = weekRange();
+  const moved = from !== strip.from || to !== strip.to;
+  if (moved) {
+    const buttons = [];
+    for (let key = from; key <= to; key = addDays(key, 1)) {
+      const date = fromKey(key);
+      const start = date.getDate() === 1;
+      const button = el('button', { type: 'button' },
+        el('span', { textContent: (start ? shortMonth : weekday).format(date).replace('.', '').slice(0, 3), className: start ? 'month-start' : '' }),
+        el('b', { textContent: date.getDate() }),
+        el('i'));
+      button.dataset.day = key;
+      buttons.push(button);
+    }
+    $('week').replaceChildren(...buttons);
+  }
+  // Os botões mantêm-se de uma vez para a outra, para não interromper o deslizar.
+  for (const button of $('week').children) {
+    const key = button.dataset.day;
     const day = getDay(state, key);
-    const button = el('button', { type: 'button', className: dayTimes(day) ? 'day used' : 'day', disabled: key < first },
-      el('span', { textContent: weekday.format(date).replace('.', '').slice(0, 3) }),
-      el('b', { textContent: date.getDate() }),
-      el('i'));
-    button.dataset.day = key;
+    button.className = dayTimes(day) ? 'day used' : 'day';
+    button.disabled = key < first;
     button.setAttribute('aria-pressed', key === selected);
-    button.setAttribute('aria-label', `${longDate.format(date)}, ${day.myp + day.eu} no total`);
-    return button;
-  }));
-  if (focused) $('week').querySelector(`[data-day="${focused}"]`)?.focus();
+    button.setAttribute('aria-label', `${longDate.format(fromKey(key))}, ${day.myp + day.eu} no total`);
+  }
+  const jumped = strip.selected !== selected;
+  strip = { from, to, selected };
+  if (moved || jumped) revealDay(moved);
+}
+
+// Traz o dia escolhido para a vista. Se já se vê inteiro, a faixa fica onde está.
+function revealDay(always = true) {
+  const box = $('week');
+  const button = box.querySelector('[aria-pressed="true"]');
+  if (!button || !box.clientWidth) return;
+  const left = button.offsetLeft - box.offsetLeft;
+  const seen = left >= box.scrollLeft - 1 && left + button.offsetWidth <= box.scrollLeft + box.clientWidth + 1;
+  if (always || !seen) box.scrollLeft = left - (box.clientWidth - button.offsetWidth) / 2;
 }
 
 function renderDay(summary) {
@@ -213,7 +250,7 @@ function renderHistory(rows, summary, closed) {
       });
       open.dataset.day = row.key;
       const cell = (value, sum) => el('td', { textContent: value, className: value === 0 ? 'zero' : sum ? 'sum' : '' });
-      return el('tr', {}, el('th', { scope: 'row' }, open),
+      return el('tr', { className: row.times ? 'on' : '' }, el('th', { scope: 'row' }, open),
         cell(row.myp), cell(row.eu), cell(row.total, true), cell(row.totMyp), cell(row.totEu), cell(row.times),
         el('td', {}, photoButton(row, closed)));
     })))));
@@ -291,6 +328,7 @@ function showView(focus = true) {
     else link.removeAttribute('aria-current');
   }
   toggleCover();
+  if (view === 'dia') revealDay();
   // A animação de entrada corre só ao abrir o separador, não a cada sincronização.
   $('dashboard').classList.add('enter');
   memory.key = '';
@@ -640,38 +678,35 @@ function renderDayPhoto(times) {
 }
 
 let photoDay = ''; // o dia a que se está a juntar a foto
-const pickPhoto = (input, key) => {
+const pickPhoto = (key) => {
   photoDay = key;
-  $(input).click();
+  $('photo-file').click();
 };
-$('moment-take').addEventListener('click', () => pickPhoto('photo-camera', selected));
-$('moment-choose').addEventListener('click', () => pickPhoto('photo-gallery', selected));
+$('moment-add').addEventListener('click', () => pickPhoto(selected));
 
-for (const input of [$('photo-camera'), $('photo-gallery')]) {
-  input.addEventListener('change', async () => {
-    const [file] = input.files;
-    const key = photoDay;
-    input.value = '';
-    if (!file || !key) return;
-    const note = $('viewer').open ? $('viewer-caption') : $('moment-text');
-    note.textContent = 'A guardar a foto…';
-    try {
-      const id = newId();
-      const name = `dia-${id}`;
-      const buffer = await shrink(file, 1280);
-      await addThumb(name, buffer);
-      await putPhoto(name, buffer);
-      listAdd(KEYS.send, [name]);
-      edit(setPhoto(state, key, id));
-      $('announce').textContent = 'Foto guardada.';
-      if ($('viewer').open) $('viewer').close();
-      await openFramer(key);
-    } catch (error) {
-      console.error(error);
-      note.textContent = 'Não consegui usar essa foto. Tenta outra.';
-    }
-  });
-}
+$('photo-file').addEventListener('change', async () => {
+  const [file] = $('photo-file').files;
+  const key = photoDay;
+  $('photo-file').value = '';
+  if (!file || !key) return;
+  const note = $('viewer').open ? $('viewer-caption') : $('moment-text');
+  note.textContent = 'A guardar a foto…';
+  try {
+    const id = newId();
+    const name = `dia-${id}`;
+    const buffer = await shrink(file, 1280);
+    await addThumb(name, buffer);
+    await putPhoto(name, buffer);
+    listAdd(KEYS.send, [name]);
+    edit(setPhoto(state, key, id));
+    $('announce').textContent = 'Foto guardada.';
+    if ($('viewer').open) $('viewer').close();
+    await openFramer(key);
+  } catch (error) {
+    console.error(error);
+    note.textContent = 'Não consegui usar essa foto. Tenta outra.';
+  }
+});
 
 /* A imagem dos dias a zero */
 
@@ -754,7 +789,7 @@ const stepPhoto = (n) => {
 $('viewer-prev').addEventListener('click', () => stepPhoto(-1));
 $('viewer-next').addEventListener('click', () => stepPhoto(1));
 $('viewer-close').addEventListener('click', () => $('viewer').close());
-$('viewer-change').addEventListener('click', () => pickPhoto('photo-gallery', viewer.key));
+$('viewer-change').addEventListener('click', () => pickPhoto(viewer.key));
 // Pede um segundo toque, porque a foto sai dos dois telemóveis.
 $('viewer-remove').addEventListener('click', () => {
   if ($('viewer-remove').textContent === 'Tirar') {
@@ -1139,6 +1174,7 @@ let lastWidth = innerWidth;
 addEventListener('resize', () => {
   if (innerWidth === lastWidth) return;
   lastWidth = innerWidth;
+  revealDay();
   drawDashboard();
 });
 addEventListener('online', () => { renderSync(); scheduleSync(0); });
