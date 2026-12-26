@@ -167,6 +167,8 @@ function renderDay(summary) {
   $('past-text').textContent = locked ? `Dia de ${selected.slice(0, 4)}, bloqueado` : `A editar um dia de ${selected.slice(0, 4)}`;
   $('past-edit').textContent = locked ? 'Editar' : 'Concluir';
   renderDayPhoto(times);
+  // As médias são do período atual, por isso não aparecem nos dias dos anos anteriores.
+  $('stats').hidden = selected < state.start.value;
   $('stat-tt').textContent = stat(summary.tripsPerTime);
   $('stat-td').textContent = stat(summary.timesPerDay);
   $('stat-pd').textContent = stat(summary.tripsPerDay);
@@ -220,6 +222,55 @@ function renderYears() {
       return button;
     }));
     if (focused) box.querySelector(`[data-year="${focused}"]`)?.focus();
+  }
+}
+
+// Quando falta pouco para o ecrã Dia caber inteiro, encolhe as pétalas e a capa em vez de deslizar.
+// Se mesmo assim ficasse muito de fora (mais de STILL_WORTH), fica tudo no tamanho normal e desliza.
+const PETAL_MIN = 136;
+const PETAL_GOOD = 170;
+const COVER_TRIM = 60;
+const STILL_WORTH = 72;
+let fitted = '';
+
+function fitDay(force = false) {
+  if ($('view-dia').hidden) {
+    document.body.style.removeProperty('--foot');
+    fitted = '';
+    return;
+  }
+  const parts = ['past', 'moment', 'stats'].map((id) => $(id).hidden);
+  const covered = document.body.classList.contains('has-cover');
+  // O título pode ocupar uma ou duas linhas, conforme o dia.
+  const now = [innerWidth, innerHeight, main.clientHeight, covered, $('day-title').offsetHeight, ...parts].join();
+  if (now === fitted && !force) return;
+  fitted = now;
+
+  const { style } = document.body;
+  for (const name of ['--petal', '--petals', '--trim', '--foot']) style.removeProperty(name);
+  let over = main.scrollHeight - main.clientHeight;
+  if (over <= 0) return;
+  const petals = document.querySelector('.petals');
+  const natural = petals.offsetHeight;
+  const width = petals.offsetWidth;
+  // Com a capa ao lado, encolhê-la não dá espaço aos controlos.
+  const canTrim = covered && getComputedStyle($('day-title')).position !== 'fixed' ? COVER_TRIM : 0;
+  const take = (limit) => {
+    const part = Math.min(over, Math.max(0, limit));
+    over -= part;
+    return part;
+  };
+  const foot = take(16);
+  let petal = natural - take(natural - PETAL_GOOD);
+  const trim = take(canTrim);
+  petal -= take(petal - PETAL_MIN);
+  if (over > STILL_WORTH) return;
+  style.setProperty('--foot', `${24 - foot}px`);
+  style.setProperty('--trim', `${trim}px`);
+  if (petal < natural) {
+    style.setProperty('--petal', `${petal}px`);
+    // Abaixo de um quadrado, a pétala estreita também, para não ficar achatada.
+    style.setProperty('--petals', `${Math.min(width, petal * 2 + 2)}px`);
   }
 }
 
@@ -304,6 +355,7 @@ function render() {
   renderCover();
   renderZero();
   renderSync();
+  fitDay();
   if (document.activeElement !== $('start')) $('start').value = state.start.value;
   $('start').max = today;
 }
@@ -329,6 +381,7 @@ function showView(focus = true) {
   }
   toggleCover();
   if (view === 'dia') revealDay();
+  fitDay();
   // A animação de entrada corre só ao abrir o separador, não a cada sincronização.
   $('dashboard').classList.add('enter');
   memory.key = '';
@@ -530,6 +583,7 @@ let cover = { id: '', url: '' }; // a foto que está no ecrã
 
 function toggleCover() {
   document.body.classList.toggle('has-cover', Boolean(cover.url) && !$('view-dia').hidden);
+  fitDay();
 }
 
 // Nas Definições vê-se o enquadramento escolhido; no ecrã Dia adapta-se à forma da capa.
@@ -1172,6 +1226,7 @@ for (const node of [main, ...main.children]) fit.observe(node);
 document.addEventListener('gesturestart', (event) => event.preventDefault());
 let lastWidth = innerWidth;
 addEventListener('resize', () => {
+  fitDay();
   if (innerWidth === lastWidth) return;
   lastWidth = innerWidth;
   revealDay();
@@ -1193,6 +1248,7 @@ document.addEventListener('visibilitychange', async () => {
   scheduleSync(0);
   (await swReady)?.update().catch(() => {});
 });
+document.fonts.ready.then(() => fitDay(true));
 setInterval(refreshToday, 30_000);
 
 // Com a app aberta, vai buscar o que o outro telemóvel registou. Depois de um erro espera mais tempo.

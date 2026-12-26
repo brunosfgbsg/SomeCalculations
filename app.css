@@ -74,7 +74,7 @@ h1:focus { outline: none; }
 main {
   flex: 1;
   min-height: 0;
-  padding: 0 var(--side) 24px;
+  padding: 0 var(--side) var(--foot, 24px);
   overflow: hidden auto;
   overscroll-behavior: none;
 }
@@ -86,14 +86,15 @@ h1 {
   text-wrap: balance;
 }
 
-/* Foto de capa */
+/* Foto de capa. --trim é o que o ecrã Dia lhe tira para caber sem deslizar (fitDay, em app.js). */
+body { --cover: 224px; }
 .cover { display: none; }
 .has-cover .cover {
   position: fixed;
   inset: 0 0 auto;
   z-index: -1;
   display: block;
-  height: calc(224px + env(safe-area-inset-top));
+  height: calc(var(--cover) - var(--trim, 0px) + env(safe-area-inset-top));
   overflow: hidden;
   -webkit-mask-image: linear-gradient(#000 80%, transparent);
   mask-image: linear-gradient(#000 80%, transparent);
@@ -110,7 +111,7 @@ h1 {
 .has-cover .top, .has-cover .status { color: #fff; }
 .has-cover .top { text-shadow: 0 1px 6px rgb(66 6 31 / .6); }
 .has-cover #day-title {
-  margin-top: 92px;
+  margin-top: calc(var(--cover) - var(--trim, 0px) - 132px);
   font-size: clamp(22px, 6.9vw, 30px);
   color: #fff;
   text-shadow: 0 1px 10px rgb(66 6 31 / .7);
@@ -121,12 +122,9 @@ h1 {
 .has-cover .times { margin-top: 10px; }
 .has-cover .stats { margin-top: 14px; }
 
-/* Telemóvel dobrável aberto, ao alto: capa mais alta e pétalas um pouco mais pequenas, para caber tudo. */
+/* Telemóvel dobrável aberto, ao alto: capa mais alta. */
 @media (min-width: 600px) and (min-height: 780px) and (orientation: portrait) {
-  .has-cover .cover { height: calc(296px + env(safe-area-inset-top)); }
-  .has-cover #day-title { margin-top: 164px; }
-  .has-cover .petals { width: 380px; margin-inline: auto; }
-  .has-cover .petal { aspect-ratio: 1 / 1.04; }
+  body { --cover: 296px; }
 }
 
 /* Aberto na horizontal: a foto fica à esquerda, com a data, e os controlos à direita. */
@@ -143,7 +141,7 @@ h1 {
   /* A margem direita deixa livre o canto onde o iPhone põe as horas. */
   .has-cover .top { padding-left: calc(28px + env(safe-area-inset-left)); }
   .has-cover .top, .has-cover main { padding-right: calc(60px + var(--edge)); }
-  .has-cover main { padding-left: calc(var(--photo) + var(--edge)); padding-bottom: 12px; }
+  .has-cover main { padding-left: calc(var(--photo) + var(--edge)); }
   .has-cover .status { color: var(--soft); text-shadow: none; }
   .has-cover #day-title {
     position: fixed;
@@ -154,7 +152,6 @@ h1 {
     white-space: normal;
   }
   .has-cover .week { margin-top: 0; }
-  .has-cover .petal { aspect-ratio: 1 / 1.04; }
 }
 
 .cover-frame {
@@ -206,9 +203,11 @@ input[type='range'] { min-height: 44px; padding: 0; border: 0; background: none;
 .day:disabled { opacity: .35; cursor: default; }
 
 /* Duas pétalas que se tocam */
-.petals { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin-top: 20px; }
+.petals { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; width: var(--petals, 100%); margin: 20px auto 0; }
 .petal {
   position: relative;
+  width: 100%;
+  height: var(--petal, auto);
   aspect-ratio: 1 / 1.14;
   padding-bottom: 14%;
   display: grid;
@@ -229,7 +228,7 @@ input[type='range'] { min-height: 44px; padding: 0; border: 0; background: none;
 }
 .petal:disabled { opacity: .72; cursor: default; }
 .petal:not(:disabled):active { transform: scale(.95); transition-duration: .08s; }
-.petal-value { font: italic 500 clamp(76px, 25vw, 112px)/.95 var(--display); font-variant-numeric: lining-nums; }
+.petal-value { font: italic 500 min(clamp(76px, 25vw, 112px), var(--petal, 999px) * .48)/.95 var(--display); font-variant-numeric: lining-nums; }
 .petal-name { margin-top: 2px; font-size: 17px; font-weight: 600; }
 .bump { animation: bump .5s cubic-bezier(.2, 1.4, .4, 1); }
 @keyframes bump { 0% { transform: translateY(16%) scale(.82); } }
@@ -406,6 +405,13 @@ tbody .zero { opacity: .5; }
 .framer label { margin-top: 10px; }
 .framer .viewer-actions { grid-template-columns: 1fr 1fr; margin-top: 8px; }
 .framer .viewer-actions button:first-child { background: var(--lip); }
+
+/* Telemóvel deitado: a moldura fica ao lado dos comandos. */
+@media (max-height: 540px) and (orientation: landscape) {
+  .framer > div { display: grid; grid-template-columns: min(100dvh - 32px, 50vw) minmax(240px, 340px); align-content: center; column-gap: 24px; width: auto; }
+  .framer > div > * { grid-column: 2; }
+  .framer .framer-box { grid-area: 1 / 1 / 6 / 2; margin: 0; }
+}
 
 /* Definições */
 .group { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
