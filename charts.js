@@ -36,6 +36,36 @@ const pivot = (node, origin, delay = 0) => {
   return node;
 };
 const panel = (title, ...children) => h('section', { className: 'panel' }, h('h2', { textContent: title }), ...children);
+const shown = new Map(); // título → 'atual' ou 'media'; a escolha fica enquanto a app estiver aberta
+
+// Painel com os botões Atual e Média ao lado do título. Num ano anterior não há semana atual, por isso só se vê a média.
+function switchPanel(title, closed, views) {
+  if (closed) return panel(title, ...views.media());
+  const body = h('div', { className: 'switched' });
+  const buttons = [['atual', 'Atual'], ['media', 'Média']].map(([id, name]) => {
+    const button = h('button', { type: 'button', textContent: name });
+    button.addEventListener('click', () => {
+      if (button.getAttribute('aria-pressed') === 'true') return;
+      shown.set(title, id);
+      draw();
+      body.classList.add('enter');
+    });
+    return [id, button];
+  });
+  function draw() {
+    const current = shown.get(title) ?? 'atual';
+    for (const [id, button] of buttons) button.setAttribute('aria-pressed', id === current);
+    body.replaceChildren(...views[current]());
+  }
+  draw();
+  return h('section', { className: 'panel' },
+    h('div', { className: 'panel-top' }, h('h2', { textContent: title }),
+      h('div', { className: 'switch', role: 'group', ariaLabel: `${title}: semana atual ou média` }, ...buttons.map(([, button]) => button))),
+    body);
+}
+
+const weekDates = (week) => `De ${dayOfMonth.format(fromKey(week[0].key))} a ${dayOfMonth.format(fromKey(week[6].key))}.`;
+
 const key = () => h('div', { className: 'key' },
   h('span', { className: 'k-myp', textContent: 'MyP' }), h('span', { className: 'k-eu', textContent: 'Eu' }));
 
@@ -208,25 +238,35 @@ function monthsPanel(rows, width) {
 
 /* ---------- MyP e Eu ---------- */
 
-function sharePanel(last) {
-  const { totMyp, totEu } = last;
+function heart(totMyp, totEu, dates = '') {
   const total = totMyp + totEu;
   const most = Math.max(totMyp, totEu);
-  const percent = Math.round((totMyp / total) * 100);
+  const percent = total && Math.round((totMyp / total) * 100);
   const petal = (name, value, origin) => {
     const inner = pivot(h('i', { className: `petal-${name} bloom` }), origin, 100);
     // A área, e não a altura, é que mostra a quantidade.
     const outer = h('div', {}, inner);
-    outer.style.transform = `scale(${Math.sqrt(value / most)})`;
+    outer.style.transform = `scale(${most ? Math.sqrt(value / most) : .45})`;
     outer.style.transformOrigin = origin;
     return outer;
   };
   const side = (cls, name, value, pct) => h('div', { className: cls },
     h('dd', { textContent: `${pct}%` }), h('dt', { textContent: `${name}, ${whole.format(value)}` }));
-  const lead = totMyp === totEu ? 'Empate perfeito.' : `${totMyp > totEu ? 'MyP' : 'Eu'} vai à frente por ${whole.format(Math.abs(totMyp - totEu))}.`;
-  return panel('MyP e Eu', h('p', { textContent: lead }),
-    h('div', { className: 'heart', ariaHidden: 'true' }, petal('myp', totMyp, '100% 100%'), petal('eu', totEu, '0 100%')),
-    h('dl', { className: 'share' }, side('k-myp', 'MyP', totMyp, percent), side('k-eu', 'Eu', totEu, 100 - percent)));
+  const lead = !total ? 'Ainda sem trips.' : totMyp === totEu ? 'Empate perfeito.' : `${totMyp > totEu ? 'MyP' : 'Eu'} vai à frente por ${whole.format(Math.abs(totMyp - totEu))}.`;
+  return [h('p', { textContent: `${dates} ${lead}`.trim() }),
+    h('div', { className: total ? 'heart' : 'heart empty', ariaHidden: 'true' }, petal('myp', totMyp, '100% 100%'), petal('eu', totEu, '0 100%')),
+    h('dl', { className: 'share' }, side('k-myp', 'MyP', totMyp, percent), side('k-eu', 'Eu', totEu, total && 100 - percent))];
+}
+
+function sharePanel(rows, closed) {
+  return switchPanel('MyP e Eu', closed, {
+    atual: () => {
+      const week = currentWeek(rows);
+      const days = rows.filter((r) => r.key >= week[0].key);
+      return heart(days.reduce((n, r) => n + r.myp, 0), days.reduce((n, r) => n + r.eu, 0), weekDates(week));
+    },
+    media: () => heart(rows.at(-1).totMyp, rows.at(-1).totEu),
+  });
 }
 
 /* ---------- Flor da semana ---------- */
@@ -278,35 +318,15 @@ function thisWeek(rows, width) {
   let lead = 'Ainda sem trips.';
   if (total) lead = `${plural(total, 'trip', 'trips')} até agora. ${best.length === 1 ? `O melhor dia é ${best[0]}.` : 'Há empate no primeiro lugar.'}`;
   return [
-    h('p', { textContent: `De ${dayOfMonth.format(fromKey(week[0].key))} a ${dayOfMonth.format(fromKey(week[6].key))}. ${lead}` }),
+    h('p', { textContent: `${weekDates(week)} ${lead}` }),
     flower(values, width, week.findIndex((d) => d.key === rows.at(-1).key)),
   ];
 }
 
-let shownWeek = 'media'; // fica escolhida enquanto a app estiver aberta
-
-// Num ano anterior não há semana atual, por isso só se vê a média.
-function weekPanel(rows, width, closed) {
-  if (closed) return panel('A flor da semana', ...averageWeek(rows, width));
-  const body = h('div', { className: 'flower' });
-  const buttons = [['atual', 'Atual'], ['media', 'Média']].map(([id, name]) => {
-    const button = h('button', { type: 'button', textContent: name });
-    button.addEventListener('click', () => {
-      if (shownWeek === id) return;
-      shownWeek = id;
-      draw();
-      body.classList.add('enter');
-    });
-    return [id, button];
-  });
-  function draw() {
-    for (const [id, button] of buttons) button.setAttribute('aria-pressed', id === shownWeek);
-    body.replaceChildren(...(shownWeek === 'atual' ? thisWeek : averageWeek)(rows, width));
-  }
-  draw();
-  return panel('A flor da semana',
-    h('div', { className: 'switch', role: 'group', ariaLabel: 'Escolher a semana' }, ...buttons.map(([, button]) => button)), body);
-}
+const weekPanel = (rows, width, closed) => switchPanel('A flor da semana', closed, {
+  atual: () => thisWeek(rows, width),
+  media: () => averageWeek(rows, width),
+});
 
 /* ---------- Calendário ---------- */
 
@@ -396,7 +416,7 @@ export function renderDashboard(host, rows, closed, thumbOf) {
   const width = Math.max(220, host.clientWidth - 32);
   host.replaceChildren(...[
     ...(closed ? [totalsPanel(rows), monthsPanel(rows, width)] : [forecastPanel(rows, width), memoryPanel(), daysPanel(rows, width)]),
-    sharePanel(rows[rows.length - 1]),
+    sharePanel(rows, closed),
     weekPanel(rows, width, closed),
     calendarPanel(rows, thumbOf),
     recordsPanel(rows, closed),
