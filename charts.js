@@ -1,5 +1,5 @@
 // Gráficos do dashboard, em SVG e HTML simples.
-import { TARGET, addDays, byMonth, byWeekday, daysBetween, forecast, fromKey, records, summarize } from './core.js';
+import { TARGET, addDays, byMonth, byWeekday, currentWeek, daysBetween, forecast, fromKey, records, summarize } from './core.js';
 
 const LIP = '#c20f3f';
 const WINE = '#570a2b';
@@ -10,6 +10,7 @@ const WEEK_LONG = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 
 const date = (options) => new Intl.DateTimeFormat('pt-PT', options);
 const longDate = date({ day: 'numeric', month: 'long', year: 'numeric' });
 const dayMonth = date({ weekday: 'long', day: 'numeric', month: 'long' });
+const dayOfMonth = date({ day: 'numeric', month: 'long' });
 const monthYear = date({ month: 'long', year: 'numeric' });
 const monthShort = date({ month: 'short' });
 const whole = new Intl.NumberFormat('pt-PT');
@@ -230,8 +231,8 @@ function sharePanel(last) {
 
 /* ---------- Flor da semana ---------- */
 
-function weekPanel(rows, width) {
-  const values = byWeekday(rows);
+// values: um número por dia, de segunda a domingo; null quando não há dados. today é a posição de hoje, se for de assinalar.
+function flower(values, width, today = -1) {
   const top = Math.max(...values.filter((v) => v !== null));
   const size = Math.min(width, 320);
   const R = size / 2 - 32;
@@ -250,13 +251,61 @@ function weekPanel(rows, width) {
     const lx = Math.cos(rad) * (R + 17);
     const ly = Math.sin(rad) * (R + 15);
     svg.append(s('g', { transform: `rotate(${angle})` }, petal),
-      s('text', { x: lx, y: ly - 1, 'text-anchor': 'middle' }, WEEK[i]),
+      s('text', { x: lx, y: ly - 1, 'text-anchor': 'middle', ...(i === today && { class: 'strong' }) }, i === today ? 'hoje' : WEEK[i]),
       s('text', { class: 'strong', x: lx, y: ly + 13, 'text-anchor': 'middle' }, v === null ? '–' : decimal.format(v)));
   });
   svg.append(s('circle', { r: 5, fill: WINE }));
-  const winners = WEEK_LONG.filter((_, i) => values[i] === top);
-  const lead = winners.length === 1 ? `O melhor dia é ${winners[0]}.` : 'Ainda há empate no primeiro lugar.';
-  return panel('A flor da semana', h('p', { textContent: `Média de trips em cada dia da semana. ${lead}` }), svg);
+  return svg;
+}
+
+const bestDays = (values) => {
+  const top = Math.max(...values);
+  return WEEK_LONG.filter((_, i) => values[i] === top);
+};
+
+function averageWeek(rows, width) {
+  const values = byWeekday(rows);
+  const best = bestDays(values);
+  const lead = best.length === 1 ? `O melhor dia é ${best[0]}.` : 'Ainda há empate no primeiro lugar.';
+  return [h('p', { textContent: `Média de trips em cada dia da semana. ${lead}` }), flower(values, width)];
+}
+
+function thisWeek(rows, width) {
+  const week = currentWeek(rows);
+  const values = week.map((d) => d.total);
+  const total = values.reduce((n, v) => n + v, 0);
+  const best = bestDays(values);
+  let lead = 'Ainda sem trips.';
+  if (total) lead = `${plural(total, 'trip', 'trips')} até agora. ${best.length === 1 ? `O melhor dia é ${best[0]}.` : 'Há empate no primeiro lugar.'}`;
+  return [
+    h('p', { textContent: `De ${dayOfMonth.format(fromKey(week[0].key))} a ${dayOfMonth.format(fromKey(week[6].key))}. ${lead}` }),
+    flower(values, width, week.findIndex((d) => d.key === rows.at(-1).key)),
+  ];
+}
+
+let shownWeek = 'media'; // fica escolhida enquanto a app estiver aberta
+
+// Num ano anterior não há semana atual, por isso só se vê a média.
+function weekPanel(rows, width, closed) {
+  if (closed) return panel('A flor da semana', ...averageWeek(rows, width));
+  const body = h('div', { className: 'flower' });
+  const buttons = [['atual', 'Atual'], ['media', 'Média']].map(([id, name]) => {
+    const button = h('button', { type: 'button', textContent: name });
+    button.addEventListener('click', () => {
+      if (shownWeek === id) return;
+      shownWeek = id;
+      draw();
+      body.classList.add('enter');
+    });
+    return [id, button];
+  });
+  function draw() {
+    for (const [id, button] of buttons) button.setAttribute('aria-pressed', id === shownWeek);
+    body.replaceChildren(...(shownWeek === 'atual' ? thisWeek : averageWeek)(rows, width));
+  }
+  draw();
+  return panel('A flor da semana',
+    h('div', { className: 'switch', role: 'group', ariaLabel: 'Escolher a semana' }, ...buttons.map(([, button]) => button)), body);
 }
 
 /* ---------- Calendário ---------- */
@@ -348,7 +397,7 @@ export function renderDashboard(host, rows, closed, thumbOf) {
   host.replaceChildren(...[
     ...(closed ? [totalsPanel(rows), monthsPanel(rows, width)] : [forecastPanel(rows, width), memoryPanel(), daysPanel(rows, width)]),
     sharePanel(rows[rows.length - 1]),
-    weekPanel(rows, width),
+    weekPanel(rows, width, closed),
     calendarPanel(rows, thumbOf),
     recordsPanel(rows, closed),
   ].filter(Boolean));

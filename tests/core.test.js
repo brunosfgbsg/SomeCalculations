@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { addDays, addPast, buildRows, byMonth, byWeekday, changeDay, changeTimes, dayTimes, forecast, emptyState, merge, parseState, periods, photoNames, records, serialize, setCover, setFraming, setPhoto, setStart, summarize, upgradeLocal } from '../core.js';
+import { addDays, addPast, buildRows, byMonth, byWeekday, changeDay, changeTimes, currentWeek, dayTimes, forecast, emptyState, merge, parseState, periods, photoNames, records, serialize, setCover, setFraming, setPhoto, setStart, summarize, upgradeLocal } from '../core.js';
 import { nextVersion } from '../scripts/bump.js';
 import { buildSheet, buildWorkbook } from '../excel.js';
 import { readWorkbook } from '../importar.js';
@@ -299,4 +299,15 @@ test('arrastar e aproximar nunca foge da moldura', () => {
   assert.deepEqual(reframe(start, .75, 0), { x: .5, y: .5, zoom: .75 });
   const near = reframe(reframe(start, .75, 2), .75, 1);
   assert.ok(Math.abs(near.y - .5) < 1e-9);
+});
+
+test('a semana atual vai de segunda a domingo e atravessa o ano', () => {
+  let s = changeDay(emptyState(), '2026-12-27', 'eu', 9);
+  s = changeDay(changeDay(s, '2026-12-28', 'eu', 2), '2027-01-01', 'myp', 1);
+  const week = currentWeek(buildRows(s, '2027-01-01'));
+  assert.deepEqual([week[0].key, week[6].key], ['2026-12-28', '2027-01-03']);
+  assert.deepEqual(week.map((d) => d.total), [2, 0, 0, 0, 1, null, null]);
+  // O período começou a uma terça: a segunda dessa semana fica sem dados.
+  assert.deepEqual(currentWeek(buildRows(emptyState(), '2026-12-23')).map((d) => d.total), [null, 0, 0, null, null, null, null]);
+  assert.equal(currentWeek(buildRows(s, '2026-12-27'))[6].total, 9);
 });

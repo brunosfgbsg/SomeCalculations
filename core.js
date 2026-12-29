@@ -321,6 +321,17 @@ export function byWeekday(rows) {
   return slots.map((s) => (s.days ? s.total / s.days : null));
 }
 
+// Os sete dias da semana de hoje (a última linha), a começar na segunda. total null = ainda não chegou ou é anterior ao primeiro dia.
+export function currentWeek(rows) {
+  const today = rows.at(-1).key;
+  const monday = addDays(today, -((fromKey(today).getDay() + 6) % 7));
+  const totals = new Map(rows.slice(-7).map((r) => [r.key, r.total]));
+  return Array.from({ length: 7 }, (_, i) => {
+    const key = addDays(monday, i);
+    return { key, total: totals.get(key) ?? null };
+  });
+}
+
 export function records(rows) {
   // Em caso de empate fica o dia mais recente.
   const bestOf = (field) => rows.reduce((top, r) => (r[field] && (!top || r[field] >= top[field]) ? r : top), null);
